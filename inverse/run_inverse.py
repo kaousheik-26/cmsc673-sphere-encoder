@@ -274,7 +274,7 @@ data and metrics
 """
 
 
-def load_images(data_dir, split, num_images, image_size):
+def pick_items(data_dir, split, num_images):
     """one image per class (the first in the split json), cycling through
     classes until num_images are picked"""
     with open(osp.join(data_dir, f"{split}.json")) as f:
@@ -288,7 +288,16 @@ def load_images(data_dir, split, num_images, image_size):
             if rnd < len(by_class[c]) and len(picked) < num_images:
                 picked.append(by_class[c][rnd])
         rnd += 1
+    return picked
 
+
+def load_images(data_dir, split, num_images, image_size):
+    """the images of pick_items, center-cropped: [N, 3, H, W] in [0, 1],
+    class labels and file names"""
+    return load_items(data_dir, pick_items(data_dir, split, num_images), image_size)
+
+
+def load_items(data_dir, picked, image_size):
     xs = []
     for it in picked:
         img = Image.open(osp.join(data_dir, it["image_path"])).convert("RGB")

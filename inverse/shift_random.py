@@ -56,12 +56,13 @@ def severity(task, level):
     return -level if task == "dehaze" else level
 
 
-def degrade_each(task, spec, x, levels, size, device, seed):
-    """each image at its own strength"""
+def degrade_each(task, spec, x, levels, size, device, seed, offset=0):
+    """each image at its own strength. offset is the index of x[0] in a larger
+    set, so a set degraded in chunks gets the same draws as in one call"""
     out = []
     for i, lv in enumerate(levels):
         op = ri.Operator(task, lv, size, device, spec["noise"], "patchy")
-        out.append(op.degrade(x[i:i + 1], torch.Generator().manual_seed(seed * 1000 + i)))
+        out.append(op.degrade(x[i:i + 1], torch.Generator().manual_seed(seed * 1000 + offset + i)))
     return torch.cat(out)
 
 
