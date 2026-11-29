@@ -17,7 +17,7 @@ a universal scene-intrinsic direction or calibrated metric depth.
 
 This README consolidates the original study and the completed follow-up. Its
 companion script is [reproduce.py](reproduce.py). Existing detailed reports and
-figures remain the source evidence; the PPT is a separate later deliverable.
+figures remain the source evidence.
 
 ## What was tested
 
@@ -268,15 +268,3 @@ resolves teacher revisions at execution and records them; without the original
 revision/cache it cannot guarantee historical targets. `pilot12.json` has
 cluster-specific paths and must not be treated as a portable data distribution.
 
-## Evidence index
-
-- [Original final report](FINAL_REPORT.md) and [depth feasibility](DEPTH_RESULTS.md).
-- [Full follow-up findings](../followup/FOLLOWUP_FINDINGS.md),
-  [66-run metrics](../followup/FOLLOWUP_METRICS.csv), and
-  [original execution environment](../followup/FOLLOWUP_ENVIRONMENT.json).
-- [20 original figures](assets/README.md) and
-  [5 follow-up figures with captions and provenance](../followup/assets/README.md).
-
-Generated datasets, caches, checkpoints, and full run outputs remain outside Git.
-The local follow-up protocol is not required by this README or wrapper and remains
-excluded from the release as requested.
