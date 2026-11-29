@@ -182,6 +182,22 @@ Here every image gets its own random strength, drawn uniformly over the range te
 
 ![blur at random strengths](figures/random_deblur.jpg)
 
+#### More training images
+
+The random-strength direction above is the average over 64 training images. Here it is built from up to all 7,169, each still at its own random strength, and used on the same 96 validation images (PSNR / LPIPS, α = 1).
+
+| Training images | Blur | Noise | Haze | Too bright |
+| --- | --- | --- | --- | --- |
+| none (no fix) | 19.5 / 0.338 | 19.1 / 0.307 | 20.0 / 0.227 | 19.1 / 0.274 |
+| 64 | 19.8 / 0.299 | 20.0 / 0.274 | 20.6 / 0.213 | 19.7 / 0.266 |
+| 256 | 19.8 / 0.300 | 20.0 / 0.274 | 20.5 / 0.214 | 19.7 / 0.266 |
+| 1,024 | 19.8 / 0.301 | 20.0 / 0.274 | 20.6 / 0.214 | 19.7 / 0.265 |
+| 4,096 | 19.8 / 0.301 | 20.0 / 0.274 | 20.6 / 0.214 | 19.7 / 0.265 |
+| 7,169 | 19.8 / 0.300 | 20.0 / 0.273 | 20.5 / 0.214 | 19.7 / 0.266 |
+
+- **More training images don't help.** Every row is within 0.03 dB and 0.002 LPIPS of the others, for all four damage types and also within the mild, medium and heavy thirds.
+- The direction itself barely changes after 64 images (cosine 0.88 to 0.95 with the one from all 7,169). The limit is the method, since one shared direction covers only part of each image's damage, not how well the direction is estimated.
+
 ## Setup
 
 ```bash
@@ -227,6 +243,8 @@ for t in deblur denoise dehaze overexpose; do python inverse/make_figure.py --ta
 python inverse/shift_direct.py
 # the same at random strengths (per-image csv, summary json, a figure per damage type)
 python inverse/shift_random.py
+# its direction from 64 up to all 7,169 training images
+python inverse/shift_random_ntrain.py
 
 # tables above + the data blocks of index.html
 python inverse/summarize.py
@@ -242,6 +260,7 @@ python inverse/summarize.py
 | `make_figure.py` | the labeled figures above |
 | `shift_direct.py` | the one-step latent fix |
 | `shift_random.py` | the one-step latent fix when each image has a random, unknown strength |
+| `shift_random_ntrain.py` | the same, with the direction built from more training images |
 | `latent_analysis.py` | how far and in which direction each damage moves the latent (and figures of it) |
 | `latent_shift.py` | the damage direction subtracted inside the restoration loop. Also holds helpers `shift_direct.py` uses |
 | `summarize.py` | the tables above, and the data blocks of `index.html` |

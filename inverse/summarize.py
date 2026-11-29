@@ -7,6 +7,8 @@ reads, under <dev_dir>/inverse/<job_dir>/:
     <figure run>/summary.csv      the 10 val images shown in each figure
     latent/direct_summary.json    the one-step latent fix (shift_direct.py)
     latent/random_strength.json   the same fix at random strengths (shift_random.py)
+    latent/random_ntrain.json     its direction from more training images
+                                  (shift_random_ntrain.py)
 
 usage:
     python inverse/summarize.py
@@ -150,10 +152,20 @@ def main():
         print(f"| {t['name']}, {r['range'][0]} to {r['range'][1]} | "
               + " | ".join(fmt(g[k]) for k in ["damaged", "none", "random", "heaviest", "exact"]) + " |")
 
+    # the random-strength direction from more training images
+    with open(osp.join(root, "latent", "random_ntrain.json")) as f:
+        ntrain = json.load(f)
+    print("\n### Random-strength direction from more training images, 96 val images\n")
+    print("| Training images | " + " | ".join(t["name"] for t in data) + " |")
+    print("| --- |" + " --- |" * len(data))
+    for n in [0] + ntrain[data[0]["id"]]["num_train"]:
+        print(f"| {'none (no fix)' if n == 0 else f'{n:,}'} | "
+              + " | ".join(fmt(ntrain[t["id"]]["val"][str(n)]["all"]) for t in data) + " |")
+
     # write the data blocks of the website
     with open(args.html) as f:
         html = f.read()
-    for block_id, payload in [("results", data), ("direct", direct), ("random", rnd)]:
+    for block_id, payload in [("results", data), ("direct", direct), ("random", rnd), ("ntrain", ntrain)]:
         block = json.dumps(payload, separators=(",", ":"))
         html, n = re.subn(
             rf'(<script id="{block_id}" type="application/json">).*?(</script>)',
