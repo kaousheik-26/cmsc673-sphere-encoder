@@ -198,6 +198,10 @@ The random-strength direction above is the average over 64 training images. Here
 - **More training images don't help.** Every row is within 0.03 dB and 0.002 LPIPS of the others, for all four damage types and also within the mild, medium and heavy thirds.
 - The direction itself barely changes after 64 images (cosine 0.88 to 0.95 with the one from all 7,169). The limit is the method, since one shared direction covers only part of each image's damage, not how well the direction is estimated.
 
+The figure shows the fix with the direction from all 7,169 training images, on the two validation images per damage type where it lowers LPIPS the most compared with no fix. These are the best cases, not typical ones. In the second row the yellow flowers turn orange with and without the fix, so that color error comes from the model.
+
+![most improved images, direction from 7,169 training images](figures/random_ntrain_best.jpg)
+
 ## Setup
 
 ```bash

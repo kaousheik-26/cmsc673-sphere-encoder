@@ -163,6 +163,10 @@ ol { margin: 0; padding-left: 22px; display: grid; gap: 6px; max-width: 70ch; }
       <li><strong>More training images do not help.</strong> Every row is within 0.03 dB and 0.002 LPIPS of the others, for all four damage types and also within the mild, medium and heavy thirds.</li>
       <li>The direction itself barely changes after 64 images. The limit is the method (one shared direction covers only part of each image's damage), not how well the direction is estimated.</li>
     </ul>
+    <figure>
+      <img src="figures/random_ntrain_best.jpg" alt="Eight flowers, two per damage type, each shown clean, damaged, without the fix and with the fix" loading="lazy">
+      <figcaption>The fix with the direction from all 7,169 training images, on the two validation images per damage type where it lowers LPIPS the most compared with no fix. These are the best cases, not typical ones. In the second row the yellow flowers turn orange with and without the fix, so that color error comes from the model. <a href="figures/random_ntrain_best.jpg" target="_blank" rel="noopener">Open the full-size image</a>.</figcaption>
+    </figure>
   </section>
   </div>
 </main>
