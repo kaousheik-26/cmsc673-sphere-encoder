@@ -56,3 +56,6 @@ bash scripts/train_imagenet_512px.sh
 ```
 
 ### Evaluation
+### Animal Kingdom real frames (pixel loss)
+
+`scripts/ak_extract_frames.py` writes every stored 8 fps frame of the AK latent cache (`datasets/animal_kingdom/se2_base256_fps8`) as JPEG q95 4:4:4 to `datasets/animal_kingdom/frames256_fps8/<VIDEO_ID>/<j:05d>.jpg` (same `read_clip` preprocessing; frame j = latent row `start + j`); load windows with `scripts/ak_frames.py: load_window(video_id, first_frame, idx_list) -> uint8 [K,3,256,256]` (manifest window: `first_frame = offset - start`), alignment check in `scripts/ak_frames_check.py`.
