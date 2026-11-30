@@ -9,6 +9,8 @@ reads, under <dev_dir>/inverse/<job_dir>/:
     latent/random_strength.json   the same fix at random strengths (shift_random.py)
     latent/random_ntrain.json     its direction from more training images
                                   (shift_random_ntrain.py)
+and <dev_dir>/baselines/results/summary.json, the comparison with DPIR, DDRM
+and InstructIR at 256px (baselines/compare.py).
 
 usage:
     python inverse/summarize.py
@@ -162,10 +164,22 @@ def main():
         print(f"| {'none (no fix)' if n == 0 else f'{n:,}'} | "
               + " | ".join(fmt(ntrain[t["id"]]["val"][str(n)]["all"]) for t in data) + " |")
 
+    # comparison with DPIR, DDRM and InstructIR at 256px
+    with open(osp.join(args.dev_dir, "baselines", "results", "summary.json")) as f:
+        base = json.load(f)
+    methods = ["degraded", "undo", "loop", "one-step", "dpir", "ddrm", "instructir"]
+    print("\n### Comparison with baselines, 256px, 32 val images\n")
+    print("| Damage | Strength | " + " | ".join(methods) + " |")
+    print("|" + " --- |" * (len(methods) + 2))
+    for task, levels in base["results"].items():
+        for level, r in levels.items():
+            print(f"| {task} | {level} | " + " | ".join(fmt(r[m]) if m in r else "" for m in methods) + " |")
+
     # write the data blocks of the website
     with open(args.html) as f:
         html = f.read()
-    for block_id, payload in [("results", data), ("direct", direct), ("random", rnd), ("ntrain", ntrain)]:
+    for block_id, payload in [("results", data), ("direct", direct), ("random", rnd), ("ntrain", ntrain),
+                              ("baselines", base)]:
         block = json.dumps(payload, separators=(",", ":"))
         html, n = re.subn(
             rf'(<script id="{block_id}" type="application/json">).*?(</script>)',

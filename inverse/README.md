@@ -202,6 +202,46 @@ The figure shows the fix with the direction from all 7,169 training images, on t
 
 ![most improved images, direction from 7,169 training images](figures/random_ntrain_best.jpg)
 
+## Comparison with baselines
+
+Our two methods next to three published restoration methods, all at 256px on the same 32 validation images, using the Sphere Encoder's flowers 256px checkpoint. Blur is halved (2 and 6px) to match the relative amount at 512px.
+
+| Method | Knows | Settings |
+| --- | --- | --- |
+| Ours: anchored loop | exact damage | as above (blur 5 passes, noise 1 pass without the anchor, haze 3, too bright 2) |
+| Ours: one-step fix | damage type only | random-strength direction from 64 training images, α 1 |
+| [DPIR](https://arxiv.org/abs/2008.13751) | exact damage | 8 iterations with the pretrained DRUNet denoiser, λ 0.23, our exact data step |
+| [DDRM](https://arxiv.org/abs/2201.11793) | exact damage | OpenAI's ImageNet 256px diffusion model via [deepinv](https://deepinv.github.io), 100 steps. Not run on too bright, since clipping isn't linear |
+| [InstructIR](https://arxiv.org/abs/2401.16468) | damage type only | official weights, told the damage in a sentence |
+
+| Damage | Damaged | Undo, no model | Ours: loop | Ours: one-step | DPIR | DDRM | InstructIR |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| Blur 2px | 24.9 / 0.353 | | 29.0 / **0.070** | 20.1 / 0.138 | 31.6 / 0.150 | 33.7 / 0.083 | 26.7 / 0.246 |
+| Blur 6px | 20.0 / 0.617 | | 22.3 / **0.266** | 17.1 / 0.366 | 23.8 / 0.445 | 25.0 / 0.338 | 20.6 / 0.587 |
+| Noise 0.2 | 15.0 / 0.789 | | 17.3 / 0.262 | 18.8 / 0.201 | 26.2 / 0.140 | 25.4 / 0.187 | 28.4 / **0.104** |
+| Noise 0.5 | 9.2 / 1.333 | | 13.7 / 0.542 | 14.7 / **0.456** | 17.7 / 0.501 | 17.3 / 0.522 | 18.1 / 0.705 |
+| Haze 30% | 13.8 / 0.175 | 29.8 / 0.095 | 30.2 / 0.089 | 19.3 / 0.148 | 37.9 / **0.015** | 37.7 / 0.020 | 20.6 / 0.109 |
+| Haze 10% | 11.6 / 0.262 | 26.8 / 0.146 | 27.9 / 0.130 | 18.6 / 0.163 | 36.4 / **0.019** | 36.2 / 0.029 | 17.1 / 0.168 |
+| Too bright ×2 | 11.0 / 0.232 | 17.3 / 0.215 | 24.5 / **0.102** | 20.2 / 0.151 | 17.4 / 0.212 | not run | 10.9 / 0.265 |
+| Too bright ×4 | 7.0 / 0.492 | 10.9 / 0.490 | 17.3 / 0.282 | 17.3 / **0.246** | 11.0 / 0.484 | not run | 7.4 / 0.486 |
+| **Seconds per image** | | 0.000 | 0.019 | 0.007 | 0.068 | 9.5 | 0.017 |
+
+PSNR / LPIPS, bold: the lowest LPIPS per row. Seconds per image on one RTX A5000.
+
+- **Blur:** our anchored loop has the best LPIPS at both strengths, DDRM the best PSNR. Ours looks sharpest but is less exact pixel for pixel. InstructIR barely removes Gaussian blur, since it was trained on motion blur.
+- **Haze:** DPIR and DDRM win by far. With the haze map known they mostly need to remove the leftover noise, while our model repaints the whole image and loses fine detail.
+- **Too bright:** our methods win clearly and bring back colors the others leave gray or white. DPIR does little better than undoing the exposure, and InstructIR read the request as low light and barely changed the images.
+- **Noise:** InstructIR wins at std 0.2, the range it was trained on. At std 0.5, beyond every network's training range, our one-step fix has the best LPIPS.
+- **Speed:** our methods are 500 to 1,400 times faster than DDRM, and faster than DPIR.
+
+![blur 6px, all methods](figures/baselines_deblur.jpg)
+
+![noise std 0.5, all methods](figures/baselines_denoise.jpg)
+
+![haze 10%, all methods](figures/baselines_dehaze.jpg)
+
+![too bright x4, all methods](figures/baselines_overexpose.jpg)
+
 ## Setup
 
 ```bash
@@ -221,6 +261,9 @@ Data and weights go under `workspace/`, which is gitignored:
   ```bash
   export HF_TOKEN_PATH=/path/to/your/hf/token
   ```
+- **Baselines** (only for `baselines/compare.py`):
+  - `pip install deepinv==0.5.0` (DPIR's DRUNet and DDRM's diffusion model download on first use)
+  - `git clone https://github.com/mv-lab/InstructIR workspace/baselines/InstructIR`, then put `im_instructir-7d.pt` and `lm_instructir-7d.pt` from [marcosv/InstructIR](https://huggingface.co/marcosv/InstructIR) in its `models/` folder
 
 ## Reproducing
 
@@ -250,6 +293,10 @@ python inverse/shift_random.py
 # its direction from 64 up to all 7,169 training images
 python inverse/shift_random_ntrain.py
 
+# comparison with baselines at 256px (needs the flowers 256px checkpoint in
+# workspace/experiments/sphere2-large-flowers-256px/, deepinv, and InstructIR, see below)
+python baselines/compare.py
+
 # tables above + the data blocks of index.html
 python inverse/summarize.py
 ```
@@ -268,6 +315,7 @@ python inverse/summarize.py
 | `latent_analysis.py` | how far and in which direction each damage moves the latent (and figures of it) |
 | `latent_shift.py` | the damage direction subtracted inside the restoration loop. Also holds helpers `shift_direct.py` uses |
 | `summarize.py` | the tables above, and the data blocks of `index.html` |
-| `index.html` | results page, with a tab per approach |
+| `index.html` | results page, with a tab per approach and one for the baselines |
+| `../baselines/compare.py` | the comparison with DPIR, DDRM and InstructIR |
 | `serve.py` | serves the results page locally |
 | `figures/` | the figures above (JPEG copies of the full-size PNGs) |
