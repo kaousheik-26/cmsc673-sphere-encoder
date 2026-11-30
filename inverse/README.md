@@ -233,7 +233,7 @@ PSNR / LPIPS, bold: the lowest LPIPS per row. Seconds per image on one RTX A5000
 - **Haze:** our anchored loop is best, but it is told the haze map. Of the methods that aren't, InstructIR does best at 30% and our one-step fix at 10%. PromptIR and DA-CLIP remove little of this patchy haze.
 - **Too bright:** our methods win clearly. None of the all-in-one models handles overexposure, and InstructIR read the request as low light.
 - **Speed:** our methods are faster than PromptIR, about as fast as InstructIR, and 120 to 340 times faster than DA-CLIP.
-- Most of our damage differs from what these models were trained on (Gaussian rather than motion blur, patchy synthetic haze, overexposure), which explains several of their weak results. Noise at std 0.2 is the one setting squarely in their training range.
+- **None of these methods was trained on this damage.** Our Sphere Encoder wasn't trained for restoration at all. It only learned to encode and decode clean flower photos. The all-in-one models were trained for restoration, but on other damage (motion rather than Gaussian blur, real haze rather than this patchy synthetic haze, no overexposure) and on general photos rather than flowers. Noise at std 0.2 is the one setting squarely in their training range. Our model has one advantage: it was trained on Flowers-102, the same kind of images as the test set.
 
 ![blur 6px, all methods](figures/baselines_deblur.jpg)
 
