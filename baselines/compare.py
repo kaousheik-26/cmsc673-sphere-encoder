@@ -1,6 +1,7 @@
 """
-compare our two sphere-encoder methods with DPIR, DDRM and InstructIR, all at
-256px on the same flowers-102 validation images.
+compare our two sphere-encoder methods with all-in-one restoration models
+(PromptIR, DA-CLIP, InstructIR), all at 256px on the same flowers-102
+validation images.
 
 each damage type at a mild and a heavy strength: blur std 2 and 6px (half the
 512px sizes), noise std 0.2 and 0.5, patchy haze 30% and 10% (+ noise 0.02),
@@ -10,16 +11,15 @@ too bright x2 and x4 (+ noise 0.01). methods:
                 train images at random strengths) subtracted once, alpha 1
     undo        the known damage reversed by formula, no model (haze, too
                 bright)
-    dpir        DPIR (zhang et al. 2021): 8 half-quadratic-splitting steps
-                with the pretrained DRUNet denoiser, lambda 0.23, and our
-                exact data step (so clipping is handled too)
-    ddrm        DDRM (kawar et al. 2022) via deepinv, with openai's imagenet
-                256px diffusion model, 100 steps. blur, noise and haze only:
-                it needs a linear damage, and clipping is not linear
+    promptir    PromptIR (potlapalli et al. 2023), the official all-in-one
+                checkpoint (trained on noise, rain and haze). blind
+    daclip      DA-CLIP (luo et al. 2024): the universal IR-SDE restoration
+                model conditioned on DA-CLIP, 100 steps (trained on 10
+                damage types incl. motion blur, haze, noise, low light). blind
     instructir  InstructIR (conde et al. 2024), told the damage in a sentence
 
-loop, dpir and ddrm know the exact damage (strength, blur kernel, haze map).
-one-step and instructir know only the damage type.
+loop knows the exact damage (strength, blur kernel, haze map). one-step and
+instructir know only the damage type. promptir and daclip know nothing.
 
 writes metrics.csv (per image), summary.json and fig_<task>.png (heavy
 strength, 4 images) to <out>/.
@@ -31,7 +31,6 @@ usage:
 import argparse
 import csv
 import json
-import math
 import os
 import os.path as osp
 import sys
@@ -40,6 +39,7 @@ from collections import defaultdict
 
 import numpy as np
 import torch
+import torch.nn.functional as F
 
 REPO = osp.dirname(osp.dirname(osp.abspath(__file__)))
 sys.path.insert(0, osp.join(REPO, "inverse"))
@@ -61,74 +61,102 @@ TASKS = {
                        prompt="This photo is overexposed and too bright, please fix the exposure",
                        fmt=lambda v: f"x{v:g}"),
 }
-METHODS = ["loop", "one-step", "undo", "dpir", "ddrm", "instructir"]
+METHODS = ["loop", "one-step", "undo", "promptir", "daclip", "instructir"]
 INSTRUCTIR_TASKS = ["noise", "blur", "rain", "haze", "low-light", "enhancement", "upsampling"]
 ANGLE = 10.0
 EXAMPLES = [0, 2, 4, 5]
 
 
 """
-baselines
+baselines. each repo ships top-level packages with common names (models,
+utils, net, ...), so each is imported with its own path, and those packages
+are dropped from sys.modules afterwards for the next repo
 """
 
 
-def dpir(y, op, task, drunet, iters=8, lam=0.23):
-    """DPIR: alternate an exact data step with the DRUNet denoiser, noise
-    levels log-spaced from 49/255 down to the measurement noise. pure
-    denoising is one denoiser pass, as in the paper"""
-    if task == "denoise":
-        return drunet(y, op.level).clamp(0, 1)
-    sn = max(op.noise, 1 / 255)  # floor for noise-free blur
-    x = op.undo(y) if op.undo(y) is not None else y
-    for s in np.logspace(math.log10(49 / 255), math.log10(sn), iters):
-        x = op.prox(x, y, s**2 / (lam * sn**2)).clamp(0, 1)
-        x = drunet(x, float(s))
-    return x.clamp(0, 1)
+def isolated(paths, names, build):
+    saved = list(sys.path)
+    sys.path[:0] = paths
+    try:
+        return build()
+    finally:
+        sys.path[:] = saved
+        for m in [m for m in sys.modules if m.split(".")[0] in names]:
+            del sys.modules[m]
 
 
-def ddrm_physics(dinv, op, task, size, device):
-    """the damage as a decomposable linear operator shared by a batch, or None
-    when it is not linear (clipping) or differs per image (haze)"""
-    noise = dinv.physics.GaussianNoise(sigma=max(op.noise, 1e-3))
-    if task == "deblur":
-        r = max(1, math.ceil(3 * op.level))
-        t = torch.arange(-r, r + 1, device=device, dtype=torch.float32)
-        k = torch.exp(-0.5 * (t / op.level) ** 2)
-        k = k / k.sum()
-        return dinv.physics.BlurFFT(img_size=(3, size, size), filter=(k[:, None] * k[None, :])[None, None],
-                                    device=device, noise_model=noise)
-    if task == "denoise":
-        return dinv.physics.Denoising(noise_model=noise, device=device)
-    return None
+class PromptIR:
+    def __init__(self, repo_dir, device):
+        def build():
+            from net.model import PromptIR as Net
+            ck = torch.load(osp.join(repo_dir, "ckpt/model.ckpt"), map_location="cpu", weights_only=False)
+            net = Net(decoder=True)
+            net.load_state_dict({k[4:]: v for k, v in ck["state_dict"].items() if k.startswith("net.")})
+            return net.to(device).eval()
+        self.net = isolated([repo_dir], {"net", "utils"}, build)
+
+    @torch.no_grad()
+    def __call__(self, y):
+        return self.net(y).clamp(0, 1)
 
 
-def ddrm_restore(ddrm, dinv, op, task, y, size, device, seed):
-    """DDRM on a batch. deepinv's DDRM shares one operator across the batch,
-    so haze (a map per image) runs one image at a time, on the measurement
-    with the known airlight offset removed"""
-    if task == "dehaze":
-        noise = dinv.physics.GaussianNoise(sigma=op.noise)
-        out = []
-        for i in range(len(y)):
-            t = op.t[i:i + 1].expand(-1, 3, -1, -1)
-            phys = dinv.physics.DecomposablePhysics(mask=t, device=device, noise_model=noise)
-            out.append(ddrm(y[i:i + 1] - ri.HAZE_AIRLIGHT * (1 - t), phys, seed=seed))
-        return torch.cat(out).clamp(0, 1)
-    phys = ddrm_physics(dinv, op, task, size, device)
-    return None if phys is None else ddrm(y, phys, seed=seed).clamp(0, 1)
+class DACLIP:
+    CLIP_MEAN = (0.48145466, 0.4578275, 0.40821073)
+    CLIP_STD = (0.26862954, 0.26130258, 0.27577711)
+
+    def __init__(self, repo_dir, device):
+        uir = osp.join(repo_dir, "universal-image-restoration")
+
+        def build():
+            import open_clip
+            import options as option
+            import utils as util
+            from models import create_model
+            opt = option.dict_to_nonedict(option.parse(
+                osp.join(uir, "config/daclip-sde/options/test.yml"), is_train=False))
+            opt["path"]["pretrain_model_G"] = osp.join(repo_dir, "pretrained/universal-ir.pth")
+            opt["path"]["daclip"] = osp.join(repo_dir, "pretrained/daclip_ViT-B-32.pt")
+            # the checkpoints store numpy scalars under numpy 1 names
+            safe = [(np._core.multiarray.scalar, "numpy.core.multiarray.scalar"), np.dtype,
+                    type(np.dtype("float64")), type(np.dtype("float32")), type(np.dtype("int64"))]
+            with torch.serialization.safe_globals(safe):
+                model = create_model(opt)
+                clip, _ = open_clip.create_model_from_pretrained("daclip_ViT-B-32", pretrained=opt["path"]["daclip"])
+            sde = util.IRSDE(max_sigma=opt["sde"]["max_sigma"], T=opt["sde"]["T"], schedule=opt["sde"]["schedule"],
+                             eps=opt["sde"]["eps"], device=model.device)
+            sde.set_model(model.model)
+            return model, clip.to(device).eval(), sde
+        self.model, self.clip, self.sde = isolated(
+            [osp.join(uir, "config/daclip-sde"), uir], {"open_clip", "options", "utils", "models", "data"}, build)
+        self.mean = torch.tensor(self.CLIP_MEAN, device=device).view(1, 3, 1, 1)
+        self.std = torch.tensor(self.CLIP_STD, device=device).view(1, 3, 1, 1)
+        self.device = device
+
+    @torch.no_grad()
+    def __call__(self, y):
+        # what predict.py does: clip context from a 224px view, then the sde
+        c = F.interpolate(y, size=224, mode="bicubic", align_corners=False)
+        with torch.autocast("cuda"):
+            img_ctx, deg_ctx = self.clip.encode_image((c - self.mean) / self.std, control=True)
+        lq = y.cpu()
+        self.model.feed_data(self.sde.noise_state(lq), lq, text_context=deg_ctx.float(),
+                             image_context=img_ctx.float())
+        self.model.test(self.sde)
+        return self.model.output.to(self.device).clamp(0, 1)
 
 
 class InstructIR:
     def __init__(self, repo_dir, device):
-        sys.path.insert(0, repo_dir)
-        from models import instructir
-        from text.models import LanguageModel, LMHead
-        self.model = instructir.create_model(input_channels=3, width=32, enc_blks=[2, 2, 4, 8], middle_blk_num=4,
-                                             dec_blks=[2, 2, 2, 2], txtdim=256).to(device).eval()
-        self.model.load_state_dict(torch.load(osp.join(repo_dir, "models/im_instructir-7d.pt"), map_location="cpu"))
-        self.lm = LanguageModel(model="TaylorAI/bge-micro-v2")
-        self.head = LMHead(embedding_dim=384, hidden_dim=256, num_classes=7).to(device).eval()
-        self.head.load_state_dict(torch.load(osp.join(repo_dir, "models/lm_instructir-7d.pt"), map_location="cpu"))
+        def build():
+            from models import instructir
+            from text.models import LanguageModel, LMHead
+            model = instructir.create_model(input_channels=3, width=32, enc_blks=[2, 2, 4, 8], middle_blk_num=4,
+                                            dec_blks=[2, 2, 2, 2], txtdim=256).to(device).eval()
+            model.load_state_dict(torch.load(osp.join(repo_dir, "models/im_instructir-7d.pt"), map_location="cpu"))
+            head = LMHead(embedding_dim=384, hidden_dim=256, num_classes=7).to(device).eval()
+            head.load_state_dict(torch.load(osp.join(repo_dir, "models/lm_instructir-7d.pt"), map_location="cpu"))
+            return model, LanguageModel(model="TaylorAI/bge-micro-v2"), head
+        self.model, self.lm, self.head = isolated([repo_dir], {"models", "text", "utils"}, build)
         self.device = device
 
     @torch.no_grad()
@@ -148,15 +176,13 @@ def main():
     p.add_argument("--tasks", nargs="+", default=list(TASKS), choices=list(TASKS))
     p.add_argument("--dev_dir", default=osp.join(REPO, "workspace"))
     p.add_argument("--job_dir", default="sphere2-large-flowers-256px")
-    p.add_argument("--instructir_dir", default=osp.join(REPO, "workspace/baselines/InstructIR"))
+    p.add_argument("--baselines_dir", default=osp.join(REPO, "workspace/baselines"))
     p.add_argument("--num_images", type=int, default=32)
-    p.add_argument("--ddrm_steps", type=int, default=100)
     p.add_argument("--seed", type=int, default=0)
     p.add_argument("--out", default=osp.join(REPO, "workspace/baselines/results"))
     args = p.parse_args()
     os.makedirs(args.out, exist_ok=True)
 
-    import deepinv as dinv
     device = "cuda"
     model, cfg, ptdtype = ri.load_model(args.dev_dir, args.job_dir, device)
     size = cfg.image_size
@@ -166,12 +192,11 @@ def main():
     train = ri.load_images(data_dir, "train", 64, size)[0].to(device)
     z_train = latent(model, train, ptdtype)
     metrics = ri.Metrics(device)
-    drunet = dinv.models.DRUNet(pretrained="download").to(device).eval()
-    ddrm = dinv.sampling.DDRM(denoiser=dinv.models.DiffUNet(large_model=True, pretrained="download").to(device).eval(),
-                              sigmas=np.linspace(1, 0, args.ddrm_steps))
-    iir = InstructIR(args.instructir_dir, device)
+    promptir = PromptIR(osp.join(args.baselines_dir, "PromptIR"), device)
+    daclip = DACLIP(osp.join(args.baselines_dir, "daclip-uir"), device)
+    iir = InstructIR(osp.join(args.baselines_dir, "InstructIR"), device)
     nulls = lambda n: torch.full((n,), model.num_classes, device=device)  # noqa: E731
-    nfe = {"loop": None, "one-step": 1, "undo": 0, "dpir": 8, "ddrm": args.ddrm_steps, "instructir": 1}
+    nfe = {"loop": None, "one-step": 1, "undo": 0, "promptir": 1, "daclip": daclip.sde.T, "instructir": 1}
 
     rows, timing, routed, figs = [], defaultdict(list), {}, {}
     for task in args.tasks:
@@ -202,20 +227,19 @@ def main():
                         out[name] = res
                         timing[name].append((time.time() - t0) / n)
 
+                def instruct():
+                    img, routed[task] = iir(y, spec["prompt"])  # also which task it read
+                    return img
+
                 torch.manual_seed(args.seed * 100003 + b)
                 run("loop", lambda: ri.restore(model, y, nulls(n), [ANGLE] * spec["passes"], op, spec["mu"],
                                                "adjoint", ptdtype)[0])
                 run("one-step", lambda: decode(model, corrected(encode_raw(model, y, ptdtype), d, 1.0), nulls(n),
                                                ptdtype))
                 run("undo", lambda: op.undo(y))
-                run("dpir", lambda: dpir(y, op, task, drunet))
-                if task == "deblur" and b == 0:  # deepinv's blur must be ours
-                    err = (ddrm_physics(dinv, op, task, size, device).A(x) - op.forward(x)).abs().max().item()
-                    assert err < 1e-4, f"blur operators differ by {err}"
-                run("ddrm", lambda: ddrm_restore(ddrm, dinv, op, task, y, size, device, args.seed))
-                def instruct():
-                    img, routed[task] = iir(y, spec["prompt"])  # also which task it read
-                    return img
+                run("promptir", lambda: promptir(y))
+                torch.manual_seed(args.seed * 100003 + b)
+                run("daclip", lambda: daclip(y))
                 run("instructir", instruct)
 
                 for name, img in out.items():
@@ -256,16 +280,16 @@ def main():
 
     # figures at the heaviest strength
     labels = {"degraded": "Damaged", "undo": "Undo|(no model)", "loop": "Ours: anchored loop",
-              "one-step": "Ours: one-step fix", "dpir": "DPIR", "ddrm": "DDRM", "instructir": "InstructIR"}
+              "one-step": "Ours: one-step fix", "promptir": "PromptIR", "daclip": "DA-CLIP", "instructir": "InstructIR"}
     for task, f in figs.items():
         idx = torch.tensor(EXAMPLES)
         cols = [("Clean", f["clean"][idx], None, None)]
-        for k in ["degraded", "undo", "loop", "one-step", "dpir", "ddrm", "instructir"]:
+        for k in ["degraded", "undo", "loop", "one-step", "promptir", "daclip", "instructir"]:
             if k in f:
                 psnr, _, lp = metrics(f[k][idx].to(device), f["clean"][idx].to(device))
                 cols.append((labels[k], f[k][idx], psnr, lp))
         spec = TASKS[task]
-        title = f"{spec['name']} ({spec['fmt'](spec['levels'][-1])}), 256px: ours vs DPIR, DDRM and InstructIR"
+        title = f"{spec['name']} ({spec['fmt'](spec['levels'][-1])}), 256px: ours vs PromptIR, DA-CLIP and InstructIR"
         draw_figure(title, cols, [names[i] for i in EXAMPLES], 256).save(osp.join(args.out, f"fig_{task}.png"))
     print(f"saved {args.out}")
 

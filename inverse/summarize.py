@@ -9,8 +9,8 @@ reads, under <dev_dir>/inverse/<job_dir>/:
     latent/random_strength.json   the same fix at random strengths (shift_random.py)
     latent/random_ntrain.json     its direction from more training images
                                   (shift_random_ntrain.py)
-and <dev_dir>/baselines/results/summary.json, the comparison with DPIR, DDRM
-and InstructIR at 256px (baselines/compare.py).
+and <dev_dir>/baselines/results_allinone/summary.json, the comparison with
+PromptIR, DA-CLIP and InstructIR at 256px (baselines/compare.py).
 
 usage:
     python inverse/summarize.py
@@ -164,10 +164,10 @@ def main():
         print(f"| {'none (no fix)' if n == 0 else f'{n:,}'} | "
               + " | ".join(fmt(ntrain[t["id"]]["val"][str(n)]["all"]) for t in data) + " |")
 
-    # comparison with DPIR, DDRM and InstructIR at 256px
-    with open(osp.join(args.dev_dir, "baselines", "results", "summary.json")) as f:
+    # comparison with PromptIR, DA-CLIP and InstructIR at 256px
+    with open(osp.join(args.dev_dir, "baselines", "results_allinone", "summary.json")) as f:
         base = json.load(f)
-    methods = ["degraded", "undo", "loop", "one-step", "dpir", "ddrm", "instructir"]
+    methods = ["degraded", "undo", "loop", "one-step", "promptir", "daclip", "instructir"]
     print("\n### Comparison with baselines, 256px, 32 val images\n")
     print("| Damage | Strength | " + " | ".join(methods) + " |")
     print("|" + " --- |" * (len(methods) + 2))
