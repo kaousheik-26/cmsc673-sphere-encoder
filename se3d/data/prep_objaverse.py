@@ -22,10 +22,12 @@ import json
 import os
 import os.path as osp
 import random
+import shutil
+import threading
 import time
-import urllib.request
 
 import numpy as np
+import requests
 from PIL import Image
 
 META = "/fs/nexus-scratch/vinayakg/se3d/data/gobjaverse_meta"
@@ -35,12 +37,26 @@ HF = "https://huggingface.co/datasets/allenai/objaverse/resolve/main/metadata"
 KEEP = {"by", "cc0"}
 
 
+_TL = threading.local()
+
+
+class Missing(Exception):
+    pass
+
+
 def fetch(url, tries=4, headers=None):
+    # one keep-alive session per thread: halves the ~2 s/request latency to the OSS bucket
+    if not hasattr(_TL, "s"):
+        _TL.s = requests.Session()
     for t in range(tries):
         try:
-            req = urllib.request.Request(url, headers=headers or {})
-            with urllib.request.urlopen(req, timeout=60) as r:
-                return r.read()
+            r = _TL.s.get(url, headers=headers or {}, timeout=60)
+            if r.status_code == 404:
+                raise Missing(url)
+            r.raise_for_status()
+            return r.content
+        except Missing:
+            raise
         except Exception:
             if t == tries - 1:
                 raise
@@ -96,6 +112,8 @@ def _one_view(gidx, v, od, size):
     try:
         png = fetch(b + ".png")
         js = json.loads(fetch(b + ".json"))
+    except Missing:
+        return "missing"
     except Exception:
         return None
     im = Image.open(io.BytesIO(png)).convert("RGBA").resize((size, size), Image.LANCZOS)
@@ -108,17 +126,24 @@ def _one_view(gidx, v, od, size):
 VIEW_POOL = cf.ThreadPoolExecutor(96)
 
 
-def download_object(gidx, out, size=256, views=40):
+def download_object(gidx, out, size=256, views=range(40), need=20, min_free_gb=0):
     od = osp.join(out, gidx.replace("/", "_"))
     if osp.exists(osp.join(od, "cameras.json")):
         return "skip"
+    if shutil.disk_usage(out).free < min_free_gb * 2**30:
+        return "nospace"
     os.makedirs(od, exist_ok=True)
-    frames = [f for f in VIEW_POOL.map(lambda v: _one_view(gidx, v, od, size), range(views)) if f is not None]
-    if len(frames) < views // 2:
-        return "fail"
+    res = list(VIEW_POOL.map(lambda v: _one_view(gidx, v, od, size), views))
+    frames = [f for f in res if isinstance(f, dict)]
+    if len(frames) < need:
+        r = "missing" if "missing" in res else "fail"
+        print(f"FAILED {gidx} {r} {len(frames)}/{len(views)}", flush=True)
+        return r
+    tmp = osp.join(od, "cameras.json.tmp")
     json.dump({"gidx": gidx, "frames": frames, "width": size, "height": size,
                "convention": "opencv_w2c", "source": "G-Objaverse campos_512_v4 (downscaled)"},
-              open(osp.join(od, "cameras.json"), "w"))
+              open(tmp, "w"))
+    os.replace(tmp, osp.join(od, "cameras.json"))  # atomic: cameras.json present = object complete
     return "ok"
 
 
@@ -129,15 +154,22 @@ def main():
     p.add_argument("--end", type=int, default=1000)
     p.add_argument("--workers", type=int, default=8)
     p.add_argument("--out", default=OUT)
+    p.add_argument("--min_free_gb", type=float, default=0, help="stop writing when the out disk has less free space")
+    p.add_argument("--views", default=None, help="e.g. 27-38: fetch only these views, all required (default: all 40, half required)")
     args = p.parse_args()
     if args.step == "licenses":
         licenses()
         return
+    views, need = range(40), 20
+    if args.views:
+        a, b = map(int, args.views.split("-"))
+        views = range(a, b + 1)
+        need = len(views)
     order = json.load(open(osp.join(META, "objaverse_ccby_order.json")))["order"][args.start:args.end]
     os.makedirs(args.out, exist_ok=True)
     t0, stats = time.time(), {}
     with cf.ThreadPoolExecutor(args.workers) as ex:
-        for i, r in enumerate(ex.map(lambda g: download_object(g, args.out), order)):
+        for i, r in enumerate(ex.map(lambda g: download_object(g, args.out, views=views, need=need, min_free_gb=args.min_free_gb), order)):
             stats[r] = stats.get(r, 0) + 1
             if (i + 1) % 200 == 0:
                 print(f"{i + 1}/{len(order)} {stats} {time.time() - t0:.0f}s", flush=True)
