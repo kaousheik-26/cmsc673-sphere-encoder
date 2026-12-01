@@ -270,3 +270,179 @@ gives FrameNet-PF parity (same number of windows seen).
 Smoke test first: the same command with `--out runs/ar_smoke --steps 40 --eval_every 20 --val_max 8 --log_every 1`. On
 UMIACS, `SCRIPT=scripts/train_ak_ar.py scripts/ak_launch/run1.sh ...` launches it on a held job. Re-running the same
 command resumes from `<out>/state.pt`.
+
+## FrameFlow-AR (VIBE-style)
+
+An autoregressive **generative** model: a causal planner reads frames 0..t, and a small local flow-matching
+transformer (the "LocDiT" head) generates frame t+1 from noise, conditioned on the planner's context. This is the
+design of the user's VIBE music model (a causal LM over latent patches + LocDiT), with **video frames** as the
+autoregressive steps instead of audio patches. Data, latent space, tangent parameterisation, decoder fine-tuning and
+validation metrics are those of FrameNet-PF.
+
+| Path | What |
+|---|---|
+| `spherevideo/frameflow_ar.py` | `FrameFlowAR` = `Planner` (causal factorised space-time transformer, KV-cached `step`) + optional `FSQ` + `LocalHead` (LocDiT-style DiT); `train_rows` (teacher-forced head rows), `sample` (AR rollout, Heun + CFG); `python -m spherevideo.frameflow_ar` runs a CPU self-test (causality, KV cache == full forward, every parameter gets a gradient, cached and uncached rollouts agree) |
+| `scripts/train_ak_ar_flow.py` | trainer (adapted copy of `train_ak_pf.py`: same data, decoder fine-tuning, DDP, `--grad_accum`, `--compile`, `state.pt` resume, `--stop_at`, best / latest, `--sample_every_eval`) |
+
+### What was taken from VIBE (`/fs/gamma-projects/audio/aryanvib/vibe`)
+
+| VIBE | Where in VIBE | Here |
+|---|---|---|
+| Causal planner LM over latent patches; its hidden state at position t−1 (shifted by one) conditions the generation of patch t | `src/model/vibe_v2m.py`, `VIBEVideo2Music.forward` (`lm_hidden = F.pad(enc_outputs[:, :-1], ...)`) | `Planner`: context `c_t` from frames 0..t generates frame t+1 |
+| LocDiT: a small bidirectional transformer over one patch. Inputs: noisy patch, previous patch (`cond`), and planner vector `mu` + time embedding. Velocity is read at the noisy-patch positions | `src/modules/locdit/local_dit.py`, `VIBELocDiT.forward` | `LocalHead`: 256 noisy tokens of frame t+1. Inputs: previous frame, planner context and embeddings of tau and frame index |
+| The previous patch is a head input, and the generated patch is fed back to the planner and to the next head call | `vibe_v2m.py`: `feat_cond` in `forward`; `prefix_feat_cond = pred_feat` in `_inference` | `prev` input; the generated `y_{t+1}` is the next planner step's input |
+| Flow loss: velocity MSE, `v = noise − data` on a straight path | `src/modules/locdit/unified_cfm.py`, `UnifiedCFM.compute_loss` | velocity MSE with `v = y − x0` (mirrored time convention, below) |
+| Logit-normal time sampling (`t_scheduler="log-norm"`, mean −0.4, std 1) | `unified_cfm.py`, `sample_r_t` | logit-normal + 15% uniform (`--tau_mean/--tau_std/--tau_uniform`) |
+| CFG training: drop the planner conditioning `mu` with p = 0.1 (`training_cfg_rate`). Inference: conditional and unconditional passes in one batch, `cfg_value` | `unified_cfm.py`, `compute_loss`, `solve_euler` | `--cond_drop 0.1` (learned null tokens, not zeros), `--guidance 1.5` |
+| CFG-Zero* (optimised unconditional scale, zero velocity for the first ~4% of steps) | `unified_cfm.py`, `optimized_scale`, `solve_euler` | `--cfg_zero_star 1` (off by default) |
+| Noise augmentation of the conditioning (previous) patch (`noise_cond_prob_range`, `noise_cond_scale`; off in the released config class) | `unified_cfm.py`, `CfmConfig`, `compute_loss` | context noise on the planner inputs and on the head's previous frame (`--ctx_noise_p 0.5 --ctx_noise_max 0.3`); the level also conditions the planner |
+| FSQ bottleneck (tanh, round to ±9 levels, straight-through) on the planner output | `src/modules/layers/scalar_quantization_layer.py`; applied in `vibe_v2m.py` | `FSQ`, opt-in with `--ctx_fsq 256` (off by default) |
+| Inference: planner KV cache (`forward_step`), one LocDiT solve per patch | `vibe_v2m.py`, `_inference` | `Planner.step` with a per-temporal-block KV cache, then one Heun solve per frame |
+| Sway sampling (steps concentrated at the noise end) | `unified_cfm.py`, `UnifiedCFM.forward` | front-loaded grid `tau_i = (i/N)^2` (`--grid_power`) |
+
+Not taken:
+
+- The local encoder (`src/modules/locenc/local_encoder.py`) that compresses a patch to one vector. Our planner works
+  on all 256 tokens per frame, with `--patch 2` as the cheaper option.
+- The residual acoustic LM "RITE" (`vibe_v2m.py`, `self.rite`). The head's previous-frame input carries the fine
+  detail instead.
+- Depth-wise semantic routing (`local_dit.py`, `routing_weights`).
+- The stop head (windows have a fixed length).
+- Mean-flow mode (`dit_mean_mode`).
+
+The time convention is mirrored. VIBE uses t = 1 for noise; here tau = 0 is noise and tau = 1 is data, as in
+FrameFlow. So VIBE's log-norm(−0.4) corresponds to `--tau_mean 0.4` here. The default −0.5 (from the FrameFlow-PF
+recipe) puts more weight on the noisy end.
+
+### Design
+
+- **Representation**: `y_t = log_z0(z_t) / s_t` (unit scale per horizon), as FrameNet-PF / FrameFlow-PF.
+- **Planner**: positions 0..31, each a frame of 256 tokens (`--patch 2`: 64 tokens of 2×2). Frame 0 = z0 via its own
+  projection `inp_z0`. Frames 1..31 = `y_t` via `inp_y`. Learned spatial and frame positions.
+  - `--depth 8` pairs of adaLN-Zero blocks, width 768, 12 heads, qk-norm. Spatial blocks attend within a frame;
+    temporal blocks attend across frames at one token position with a **causal mask**.
+  - adaLN conditioning is **per frame**: `MLP(sinusoid(t/T)) + MLP(sinusoid(sigma_ctx))`.
+  - Output: adaLN norm + linear → per-token context `c_t` [256, 768]. Optional FSQ bottleneck.
+  - Only frames 0..31 enter the planner (frame 32 is never context). `c_t` depends on frames ≤ t only.
+- **Head (LocDiT)**: 6 adaLN-Zero blocks (`spherevideo.framenet_pf.Block`), width 768, 12 heads, over the 256 tokens
+  of frame t+1.
+  - Tokens: `inp_x(x_tau) + inp_prev(prev) + inp_c(c_t) + pos`. `prev` is frame t rescaled to frame t+1's units
+    (`y_t · s_t / s_{t+1}`), so "copy the previous frame" is the identity; for t = 0, `prev = y_0 = 0`.
+  - adaLN conditioning: `MLP(tau) + MLP((t+1)/T) + Linear(mean_tokens inp_c(c_t))`. The last term plays the role of
+    VIBE's `mu + t` token.
+  - Output layer zero-initialised (`--head_init zero`).
+- **Prediction** (`--pred`):
+  - `x` (default): `y^ = prev + head(...)` (`--head_residual 1`), projected to the tangent at z0, and
+    `v^ = (y^ − x_tau) / max(1 − tau, 0.05)` (`--xclamp`). At init this is the "freeze" predictor.
+  - `v`: the head outputs `v^` (VIBE's target), and `y^ = x_tau + (1 − tau) v^`.
+- **Flow**: `x0 = P_z0(eps)`, `eps ~ N(0, I)` (sigma 1; y is ≈ unit RMS per element), and
+  `x_tau = (1 − tau) x0 + tau y_{t+1}`. tau ~ logit-normal(−0.5, 1), with 15% of rows uniform. Every target frame of a
+  window is used, with `--head_repeats 2` independent (tau, x0) draws per frame (MAR / DAR "diffusion batch multiplier",
+  which amortises the planner pass). `--head_frames 16` uses one random frame per pair instead of all 32.
+- **CFG**: per head row, with p = `--cond_drop 0.1`, `c_t` is replaced by learned null tokens (`torch.where` at every
+  step, so the null is always in the graph). The previous frame is kept, as in VIBE.
+- **Teacher forcing + context noise**: with p = 0.5 a window's context frames 1..31 get `+ sigma P_z0(eps)` with
+  `sigma ~ U(0, 0.3)`. The same noised frames feed the planner and the head's `prev`, and sigma is a planner input.
+  At inference, sigma = `--infer_ctx_noise` (default 0).
+
+### Loss (all weights are flags)
+
+All auxiliary terms use the head's one-step clean estimate `y^` of each row, mapped to the sphere as
+`z^ = exp_z0(s_{t+1} y^)`. They are weighted by `w = tau^--aux_tau_pow` (default tau) and normalised by the sum of
+weights.
+
+| Term | Weight | Over |
+|---|---|---|
+| flow: velocity MSE `‖v^ − v‖²`, `v = y − x0`. For x-pred both sides use the clamped denominator, so the loss is `‖y^ − y‖² / max(1 − tau, 0.05)²` | `--w_flow 1.0` | all head rows (H × R per window), unweighted |
+| pixel: L1 + LPIPS of `D(z^)` vs the real frame, through the jointly fine-tuned decoder | `--w_pix 1.0` | P = 4 frames per window (`--pix_frames`, stratified over the H), repeat 0 |
+| latent R4: SmoothL1(β 0.1) + per-token (1 − cos) | `--w_lat 0.1` | all head rows |
+| trajectory: pairwise geodesic-angle matrix of {z0, z^_k1..z^_kK} vs real, / mean real angle² (floor s_1). Pair weight min(w_i, w_j), with w = 1 for z0 | `--w_traj 0.6` | K = 8 frames per window (`--K`), repeat 0 |
+| consistency `‖e_k − e_{k−1}‖²`, `e = s_k (y^ − y) / mean(s)`. Weight min(w_k, w_{k−1}) | `--w_cons 0.001` | the H consecutive target frames, repeat 0 |
+
+LRs: planner (+ FSQ) `--lr 4e-4`, LocDiT body `--lr_locdit 4e-4`, LocDiT output layer `--lr_head 4e-3`, decoder
+`--lr_dec 1e-5`. AdamW (0.9, 0.95), wd 0.05 (none on biases, norms, positions or null tokens), cosine schedule after
+`--warmup 500`. EMA 0.999, grad clip 1.0 (net and decoder separately).
+
+Parameters at the defaults (counted by hand from the module definitions; the run logs the exact numbers):
+
+| Part | Parameters |
+|---|---|
+| planner | ≈ 175.0M (178.4M with `--patch 2`) |
+| head | ≈ 69.8M |
+| total | ≈ 244.8M |
+
+### Inference and validation
+
+- **Rollout**: for t = 0..31:
+  1. Planner step on frame t (KV cache: a temporal block's query attends to cached keys / values of frames < t)
+     → `c_t`.
+  2. Heun with 30 steps (`--sample_steps`) on the grid `(i/30)^2` from fresh noise, with CFG
+     (`--guidance 1.5`; the conditional and null passes share one batch). The last interval is an Euler step that lands
+     on the guided x-prediction. This gives `y_{t+1}`, which is appended.
+
+  Then `z_k = exp_z0(s_k y_k)` and the decoder decodes. `--kv_cache 0` recomputes the prefix instead (for checking).
+- **Validation** (EMA model, current decoder, every `--eval_every 1000`): the AR rollout of all 32 frames of the 151 val
+  windows, with one sample and a fixed per-window seed (`--eval_seed`, independent of world size and batch). It reports
+  every FrameNet-PF metric, plus **diversity**:
+  - `div_deg` / `div_deg_k`: mean geodesic angle between the first sample and a second sample with a different fixed
+    seed, on the first 32 windows (`--div_windows`).
+  - `div_rel`: the same, relative to the real angle from frame 0.
+
+  Selection, checkpoints (`"model": "frameflow_ar"`) and `--sample_every_eval` strips (one sample per window, default
+  `_setup/ucf/page/videos_ak/ar_flow`) work as in FrameNet-PF. `--eval_raw` is off by default (it would double the
+  rollout time).
+
+### Cost (estimates, not measured)
+
+- **Step**: forward + backward with activation checkpointing (on by default) costs ≈ 8 TFLOP per window for the
+  planner (32 × 256 tokens, 16 blocks) and ≈ 6 TFLOP for the head (64 rows × 256 tokens, 6 blocks). The decoder and
+  LPIPS cost is that of FrameNet-PF (4 frames per window). Rough guess for one H100 at global batch 96: **~5–7 s/step**,
+  so 15k steps ≈ 21–29 h, run across several 12 h allocations with resume. Faster options:
+  - `--patch 2`: planner ≈ 4× cheaper.
+  - `--head_frames 16` or `--head_repeats 1`: head ≈ 2× cheaper.
+
+  Together these give ≈ 2.5–3× faster steps.
+- **Memory** (with `--grad_ckpt 1`): ≈ 2 GB of activations per window plus ≈ 8 GB static. Estimates:
+
+  | Batch size | Estimated memory |
+  |---|---|
+  | `--batch_size 8` | ≈ 25–35 GB |
+  | `--batch_size 16` | ≈ 45–60 GB |
+- **Eval**: per frame and window, 59 head passes × 2 (CFG) at 256 tokens. That is ≈ 0.7M head-row passes for 151 + 32
+  windows, plus decoding as in FrameNet-PF: roughly 5–10 min per eval on one H100. To make evals cheaper, use
+  `--sample_steps 15`, `--guidance 1`, `--val_max 64` or `--eval_every 2000`.
+
+### Single H100
+
+Global batch = 8 × 12 = 96 windows:
+
+```
+python -m spherevideo.frameflow_ar          # CPU self-test, prints "selftest ok" twice
+torchrun --standalone --nproc_per_node=1 scripts/train_ak_ar_flow.py --out runs/frameflow_ar_h100 \
+  --latent_dir <.../se2_base256_fps8> --manifest <.../se2_base256_fps8/manifest_final.csv> \
+  --frames_dir <.../frames256_fps8> \
+  --dec_job sphere2-base-imagenet-256px --dec_ckpt ep0299.pth --dec_dev_dir workspace \
+  --batch_size 8 --grad_accum 12 --steps 15000 --warmup 500 --eval_every 1000 \
+  --lr 4e-4 --lr_locdit 4e-4 --lr_head 4e-3 --lr_dec 1e-5 \
+  --width 768 --depth 8 --heads 12 --patch 1 --head_width 768 --head_depth 6 --head_heads 12 \
+  --pred x --head_residual 1 --head_init zero --head_repeats 2 --head_frames 0 \
+  --tau_mean -0.5 --tau_std 1.0 --tau_uniform 0.15 --cond_drop 0.1 --ctx_noise_p 0.5 --ctx_noise_max 0.3 \
+  --w_flow 1.0 --w_pix 1.0 --w_lat 0.1 --w_traj 0.6 --w_cons 0.001 --K 8 --pix_frames 4 \
+  --sample_steps 30 --sampler heun --grid_power 2 --guidance 1.5 --div_windows 32 \
+  --grad_ckpt 1 --dec_sdpa sdpa --lpips_cl 1 --workers 8 \
+  --sample_every_eval 1 --sample_out runs/frameflow_ar_h100/samples --ckpt_minutes 5
+```
+
+If `peak_gib` in the first log lines is under ~40 GB, `--batch_size 16 --grad_accum 6` is worth a try.
+
+Memory fallbacks, in order:
+
+1. `--batch_size 4 --grad_accum 24`.
+2. `--batch_size 4 --grad_accum 24 --head_frames 16`.
+3. `--batch_size 2 --grad_accum 48`.
+
+`--compile 1` (planner and head blocks) / `2` (+ decoder blocks) is optional and untested for this model.
+
+Smoke test first: the same command with `--out runs/ar_flow_smoke --steps 40 --eval_every 20 --val_max 8
+--div_windows 4 --sample_steps 4 --log_every 1` (with 8 val windows FD-DINO is skipped). Re-running the same command
+resumes from `<out>/state.pt`.
