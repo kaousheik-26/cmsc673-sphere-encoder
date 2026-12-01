@@ -78,6 +78,9 @@ p.add_argument("--K", type=int, default=8, help="frames per window per step (str
 p.add_argument("--min_start", type=int, default=4)
 p.add_argument("--jump_mult", type=float, default=3.0)
 p.add_argument("--jump_min_deg", type=float, default=15.0)
+p.add_argument("--w_dir", type=float, default=0.0, help="direction loss: weighted (1 - cos) between predicted and real displacement from z0 (tangent at z0)")
+p.add_argument("--overfit_list", default="", help="with --overfit: JSON list of fixed windows (video_id, shard, offset, f0) to train and validate on")
+p.add_argument("--pix_last", type=int, default=0, help="1: pixel term on the last frame (k = T) of every window only")
 p.add_argument("--overfit", type=int, default=0, help="N > 0: train AND validate on N fixed train windows")
 p.add_argument("--sk_windows", type=int, default=2048)
 # network
@@ -142,6 +145,8 @@ p.add_argument("--dec_job", default="sphere2-base-imagenet-256px")
 p.add_argument("--dec_ckpt", default="ep0299.pth")
 p.add_argument("--dec_dev_dir", default="workspace")
 args = p.parse_args()
+if args.overfit_list and not args.overfit:
+    p.error("--overfit_list needs --overfit N")
 if args.warmup < 0:
     args.warmup = max(1, int(0.05 * args.steps))
 
@@ -214,6 +219,15 @@ def load_data():
     TRAIN_ALL = train  # s_k always from the full train set (also in --overfit mode)
     info = {"manifest": man, "train_videos": len(train), "train_videos_without_valid_start": n_nostart,
             "train_valid_starts": n_windows, "val_windows": len(val)}
+    if args.overfit and args.overfit_list:
+        train, val = [], []
+        for w in json.load(open(args.overfit_list)):
+            sh, st, n = blocks[w["video_id"]]
+            assert sh == w["shard"] and w["offset"] - st == w["f0"] and 0 <= w["f0"] and w["f0"] + args.T < n, w
+            train.append({"video_id": w["video_id"], "shard": sh, "start": st, "n": n, "valid": [w["f0"]]})
+            val.append({"video_id": w["video_id"], "shard": sh, "offset": w["offset"], "f0": w["f0"]})
+        info |= {"overfit_list": args.overfit_list, "overfit": [(t["video_id"], t["valid"][0]) for t in train]}
+        return train, val, info
     if args.overfit:
         g = np.random.default_rng(1234)
         pick = sorted(g.choice(len(train), max(args.overfit, 10), replace=False).tolist())  # fixed pool: 1-clip set = 1st of 10
@@ -259,6 +273,8 @@ class TrainSet(torch.utils.data.Dataset):
         f0 = v["valid"][int(g.integers(len(v["valid"])))]
         per = args.T // args.K
         ks = np.array([per * b + 1 + int(g.integers(per)) for b in range(args.K)])
+        if args.pix_last:
+            ks = np.append(ks, args.T)
         z = self.lat.rows(v["shard"], v["start"] + f0 + np.concatenate([[0], ks]))
         return z[0], z[1:], load_frames(v["video_id"], f0, ks), torch.from_numpy(ks)
 
@@ -341,6 +357,21 @@ def pair_angles(u, ii, jj, eps=1e-10):
 
 
 # ============================================================================================================ model + loss
+def dir_cos(yh, y, z0):
+    u = z0.flatten(-2).float()
+    u = u / u.norm(dim=-1, keepdim=True)
+    a = yh.flatten(-2).float()
+    a = a - (a * u).sum(-1, keepdim=True) * u
+    b = y.flatten(-2).float()
+    nb = b.norm(dim=-1).clamp_min(1e-3)
+    return (a * b).sum(-1) / ((a.square().sum(-1) + (0.01 * nb).square()).sqrt() * nb)
+
+
+def dir_weight(v):
+    n = v.flatten(-2).norm(dim=-1)
+    return n / n.mean(-1, keepdim=True).clamp_min(1e-8)
+
+
 class Joint(nn.Module):
     """net + decoder in one module (DDP syncs both). forward = training loss for one micro-batch."""
 
@@ -388,8 +419,13 @@ class Joint(nn.Module):
             cos = (dh * dr).sum(-1) / ((dh.square().sum(-1) + (0.01 * nrs).square()).sqrt() * nrs)
             l_cos = ((1 - cos) * ok).sum() / ok.sum().clamp_min(1)
             l_shape = SP[0] * l_pair + SP[1] * l_prof + SP[2] * l_cos
+            cd = dir_cos(yt, y, z0r).view(B, K)
+            l_dir = (dir_weight((y * sk).view(B, K, N, D)) * (1 - cd)).mean()
         P = args.pix_frames or K
-        if P < K:  # pixel term on P of the K frames per clip: one random frame per block of K/P sorted frames
+        if args.pix_last:
+            rows = torch.arange(B, device=z0.device) * K + (K - 1)
+            zpix, tgt = zh[rows], fr.reshape(B * K, *fr.shape[2:])[rows].float() / 127.5 - 1
+        elif P < K:  # pixel term on P of the K frames per clip: one random frame per block of K/P sorted frames
             g = K // P
             idx = torch.arange(P, device=z0.device) * g + torch.randint(0, g, (B, P), device=z0.device)  # [B,P]
             rows = (torch.arange(B, device=z0.device)[:, None] * K + idx).reshape(-1)
@@ -404,14 +440,14 @@ class Joint(nn.Module):
                 lpv = lp.fn(x, tgt).view(-1).float()
         l1 = (x - tgt).abs().mean()
         lpm = lpv.mean()
-        tot = args.w_pix * (l1 + lpm) + args.w_lat * l_lat + args.w_mot * l_mot + args.w_shape * l_shape
+        tot = args.w_pix * (l1 + lpm) + args.w_lat * l_lat + args.w_mot * l_mot + args.w_shape * l_shape + args.w_dir * l_dir
         with torch.no_grad():
             ang = torch.rad2deg(A_h[:, prof]).mean() / torch.rad2deg(A_r[:, prof]).mean().clamp_min(1e-6)
         return tot, torch.stack([tot.detach(), l1.detach(), lpm.detach(), l_lat.detach(), l_mot.detach(), l_shape.detach(),
-                                 l_pair.detach(), l_prof.detach(), l_cos.detach(), ang])
+                                 l_pair.detach(), l_prof.detach(), l_cos.detach(), ang, l_dir.detach(), cd.mean().detach()])
 
 
-PARTS = ["loss", "l1", "lpips", "lat", "mot", "shape", "pair", "prof", "cos", "move_ratio"]
+PARTS = ["loss", "l1", "lpips", "lat", "mot", "shape", "pair", "prof", "cos", "move_ratio", "dir", "dir_cos"]
 SP = [float(x) for x in args.shape_parts.split(",")]
 
 
@@ -432,7 +468,8 @@ def frechet(a, b):
     from scipy import linalg
     mu1, mu2 = a.mean(0), b.mean(0)
     s1, s2 = np.cov(a, rowvar=False), np.cov(b, rowvar=False)
-    cs, _ = linalg.sqrtm(s1 @ s2, disp=False)
+    cs = linalg.sqrtm(s1 @ s2)
+    cs = cs[0] if isinstance(cs, tuple) else cs
     return float(((mu1 - mu2) ** 2).sum() + np.trace(s1 + s2 - 2 * cs.real))
 
 
@@ -460,7 +497,7 @@ def evaluate(net, val, bb, lp, dino, rank, world, dev, base=True, keep=None):
     net.eval()
     dec = lambda z: torch.cat([bb.decode(z[i:i + 33], 0.0) for i in range(0, z.shape[0], 33)]).float().clamp(-1, 1)
     keys = ["lpips", "flick", "move", "real_move", "real_flick", "n", "freeze_lpips", "truth_lpips", "lat_err", "lat_move",
-            "real_lat_move", "ynorm", "rynorm", "prof_err", "shape_mse", "shape_ref", "step_cos", "truth_move"]
+            "real_lat_move", "ynorm", "rynorm", "prof_err", "shape_mse", "shape_ref", "step_cos", "dir_cos", "dir_deg", "truth_move"]
     acc = dict.fromkeys(keys, 0.0)
     acc_k = torch.zeros(3, T, device=dev, dtype=torch.float64)
     fe = {"gen": [], "real": [], "freeze": []}
@@ -487,6 +524,11 @@ def evaluate(net, val, bb, lp, dino, rank, world, dev, base=True, keep=None):
         th, tr = (yp * sk).view(B, T, -1), (y * sk).view(B, T, -1)
         dh, dr = torch.cat([th[:, :1], th[:, 1:] - th[:, :-1]], 1), torch.cat([tr[:, :1], tr[:, 1:] - tr[:, :-1]], 1)
         acc["step_cos"] += float(F.cosine_similarity(dh, dr, dim=-1).mean(1).sum())
+        dcv = F.cosine_similarity(th, tr, dim=-1)
+        dok = (tr.norm(dim=-1) > 1e-3).float()
+        dden = dok.sum(1).clamp_min(1)
+        acc["dir_cos"] += float(((dcv * dok).sum(1) / dden).sum())
+        acc["dir_deg"] += float(((torch.rad2deg(torch.acos(dcv.clamp(-1, 1))) * dok).sum(1) / dden).sum())
         for b in range(B):
             gd = geo_deg(zh[b], z[b, 1:])
             acc["lat_err"] += float(gd.mean())
@@ -534,7 +576,7 @@ def evaluate(net, val, bb, lp, dino, rank, world, dev, base=True, keep=None):
          "pix_move_ratio": float(acc_k[1].sum() / acc_k[2].sum().clamp_min(1e-12)),
          "lat_err_deg": acc["lat_err"] / n, "lat_move_ratio": acc["lat_move"] / max(acc["real_lat_move"], 1e-12),
          "ynorm_ratio": acc["ynorm"] / max(acc["rynorm"], 1e-12), "prof_err_deg": acc["prof_err"] / n,
-         "shape_mse_rel": acc["shape_mse"] / max(acc["shape_ref"], 1e-12),"step_cos": acc["step_cos"] / n,
+         "shape_mse_rel": acc["shape_mse"] / max(acc["shape_ref"], 1e-12),"step_cos": acc["step_cos"] / n, "dir_cos": acc["dir_cos"] / n, "dir_deg": acc["dir_deg"] / n,
          "lpips_k": [round(float(v) / n, 4) for v in acc_k[0]], "windows": int(acc["n"])}
     if base:
         r["freeze_lpips"], r["truth_lpips"] = acc["freeze_lpips"] / n, acc["truth_lpips"] / n
@@ -883,7 +925,7 @@ def main():
                 with open(log_path, "a") as fh:
                     fh.write(json.dumps(rec) + "\n")
                 log.info(f"step {step} loss {rec['loss']:.4f} (L1 {rec['l1']:.4f} LPIPS {rec['lpips']:.4f} lat {rec['lat']:.4f} mot {rec['mot']:.4f} "
-                         f"shape {rec['shape']:.4f} [pair {rec['pair']:.3f} prof {rec['prof']:.3f} cos {rec['cos']:.3f}] move {rec['move_ratio']:.3f}) gn {rec['gnorm']:.2f}/{rec['gnorm_dec']:.2f} lr {rec['lr']:.2e} | "
+                         f"shape {rec['shape']:.4f} [pair {rec['pair']:.3f} prof {rec['prof']:.3f} cos {rec['cos']:.3f}] move {rec['move_ratio']:.3f} dir {rec['dir']:.4f} dircos {rec['dir_cos']:.3f}) gn {rec['gnorm']:.2f}/{rec['gnorm_dec']:.2f} lr {rec['lr']:.2e} | "
                          f"{dt:.3f} s/step (data {rec['data_wait_s']:.3f}) peak {rec['peak_gib']} GiB")
             acc, nacc, tlog, twait = np.zeros(len(PARTS)), 0, time.time(), 0.0
         if args.max_steps_run and step - s_start >= args.max_steps_run:
@@ -904,7 +946,7 @@ def main():
                          f"{v['pix_move_ratio']:.3f}x real (truth {v['truth_pix_move_ratio']:.3f}) flicker {v['pix_flicker']:.4f} (real "
                          f"{v['real_pix_flicker']:.4f}) FD-DINO {v.get('fd_dino', float('nan')):.2f} (freeze {v.get('freeze_fd_dino', float('nan')):.2f}) | "
                          f"lat err {v['lat_err_deg']:.2f} deg, lat motion {v['lat_move_ratio']:.3f}, |y^|/|y| {v['ynorm_ratio']:.3f}, "
-                         f"profile err {v['prof_err_deg']:.2f} deg, shape {v['shape_mse_rel']:.4f}, step cos {v['step_cos']:.3f} | RAW LPIPS {vr.get('lpips', float('nan')):.4f} "
+                         f"profile err {v['prof_err_deg']:.2f} deg, shape {v['shape_mse_rel']:.4f}, step cos {v['step_cos']:.3f}, dir {v['dir_deg']:.1f} deg (cos {v['dir_cos']:.3f}) | RAW LPIPS {vr.get('lpips', float('nan')):.4f} "
                          f"motion {vr.get('pix_move_ratio', float('nan')):.3f} lat motion {vr.get('lat_move_ratio', float('nan')):.3f} | {rec['eval_s']} s")
                 key = [int(not v["motion_ok"]), v["lpips"]]
                 save_weights(osp.join(args.out, "ckpt", "latest.pt"), {"val_metrics": v})
