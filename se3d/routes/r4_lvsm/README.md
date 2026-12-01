@@ -11,6 +11,7 @@ turns the latent into pixels. Cameras enter as per-pixel Plücker rays (as in LV
 | `train.py` | training (single GPU or `torchrun` DDP); loss = image (LPIPS-vgg + L1 through the SE2 decoder) + latent (smooth-L1 + cosine to the SE2 encoder latent of the true view); `--train_decoder` also fine-tunes the SE2 decoder jointly |
 | `eval_unseen.py` | held-out-scene evaluation: ours vs released LVSM (pixels) vs SE2 re-draw of the true view vs copying the nearer input; uses a run's `decoder_last.pt` if present |
 | `render.py` | videos / image grids (input 1, input 2, true view, ours, LVSM) |
+| `render_traj.py` | new camera trajectories from 2 input views (along the input path, pan, dolly, orbit, spiral), same camera normalisation as training |
 | `../../data/prep_dl3dv.py` | DL3DV-10K (480P) -> 256 x 256 frames + cameras |
 | `../../data/dl3dv_split.py` | train / held-out test split of the prepared scenes (`split10k/{train,test}.txt`) |
 
@@ -57,7 +58,13 @@ python -m se3d.routes.r4_lvsm.eval_unseen --models <run dir> [<run dir> ...] \
 |---|---|---|
 | LVSM (released, pixels) | 16.98 | 0.450 |
 | Ours, frozen SE2 decoder (run 1, 100K) | 18.15 | 0.331 |
-| **Ours, joint transformer + SE2 decoder (run 2, +20K)** | **18.32** | **0.323** |
+| **Ours, joint transformer + SE2 decoder (run 2, final 30K)** | **18.45** | **0.319** |
 | SE2 re-draw of the true view (reference) | 20.40 | 0.221 |
 
-The joint model is better than the frozen-decoder model on 173 of the 250 scenes.
+The joint model is better than the frozen-decoder model on 205 of the 250 scenes and better than LVSM on 206.
+
+**Camera trajectories**
+
+```
+python -m se3d.routes.r4_lvsm.render_traj --run <run dir with model_last.pt [+ decoder_last.pt]> --scenes <scene ids> --out <dir>
+```
