@@ -1,11 +1,19 @@
 """
-SE2 DECODER fine-tune on G-Objaverse ring views (encoder frozen; user approved decoder training for SE3D on 2026-11-29).
-Each step: random objects x 2 random ring views; z = rotate(E(x), noise, a) with a = 0 (prob 0.5) or a ~ U[0, --max_angle]
-(SE3D outputs are slightly off the encoder's latents); loss = LPIPS-vgg + L1 of D(z, null, a) vs x.
-DDP via torchrun; EMA of the decoder; resumable (--ckpt). Validation on held-out TEST objects (never trained): PSNR / LPIPS
-at a = 0 on 40 objects x 4 views. Saves <out>/decoder_ema_best.pt (by val LPIPS), decoder_ema_last.pt, decoder_ema_s<step>.pt.
-Load with SE2(..., decoder_ckpt=<file>).
-  torchrun --nproc_per_node=4 -m se3d.train.ft_decoder_obj --out <dir> --ckpt <resume.pt>
+Fine-tune the SE2 DECODER on G-Objaverse ring views (the SE2 encoder stays frozen).
+
+Why: SE3D predicts view latents that are slightly off the encoder's latents, and the original SE2 decoder was trained on
+ImageNet-style images. Fine-tuning the decoder on object views (white background) with small latent noise gives
+sharper decoded views for SE3D (scoreboard: decode at angle 20 deg with this decoder).
+
+Each step: random objects x 2 random ring views; z = rotate(E(x), noise, a) with a = 0 (prob 0.5) or
+a ~ U[0, --max_angle]; loss = LPIPS-vgg + L1 of D(z, null, a) vs x. Optional phase 2 (--se3d_ckpt): with prob --p_se3d
+the decoder input is SE3D's prediction for the real object instead.
+DDP via torchrun; EMA of the decoder; resumable (--ckpt). Validation on held-out TEST objects (never trained):
+PSNR / LPIPS at a = 0 on 40 objects x 4 views. Saves <out>/decoder_ema_best.pt (by val LPIPS), decoder_ema_last.pt,
+decoder_ema_s<step>.pt. Load with SE2("large-fdlite-256", decoder_ckpt=<file>).
+
+Command line (the run used for the results: 4 GPUs, 20K steps, batch 4 objects per GPU):
+    torchrun --standalone --nproc_per_node=4 -m se3d.train.ft_decoder_obj --out <dir> --ckpt <dir>/resume.pt
 """
 import argparse
 import copy
@@ -19,10 +27,20 @@ import time
 import torch
 import torch.distributed as dist
 
-VIEWS = list(range(27, 39))
+from se3d.routes.r5_se3d.data import LOW_RING as VIEWS
+from se3d.routes.r5_se3d.data import load_views
 
 
-class Views(torch.utils.data.Dataset):  # one object -> 2 random ring views [2,3,256,256] in [0,1] (all 12 in order if allv)
+def lr_at(step, lr, min_lr, warmup, steps):
+    """Learning rate: linear warm-up from 0 to lr over `warmup` steps, then cosine decay to min_lr at `steps`."""
+    if step < warmup:
+        return lr * min(1.0, step / warmup)
+    return min_lr + 0.5 * (lr - min_lr) * (1 + math.cos(math.pi * (step - warmup) / max(1, steps - warmup)))
+
+
+class Views(torch.utils.data.Dataset):
+    """One object -> 2 random ring views [2, 3, 256, 256] in [0, 1] (all 12 in order if allv)."""
+
     def __init__(self, dirs, seed, allv=False):
         self.dirs, self.rng, self.allv = dirs, random.Random(seed), allv
 
@@ -30,12 +48,11 @@ class Views(torch.utils.data.Dataset):  # one object -> 2 random ring views [2,3
         return len(self.dirs)
 
     def __getitem__(self, i):
-        from se3d.routes.r5_sphere3d import load_views
         return load_views(self.dirs[i], VIEWS if self.allv else self.rng.sample(VIEWS, 2))
 
 
-def main():
-    p = argparse.ArgumentParser()
+def main(argv=None):
+    p = argparse.ArgumentParser(description="Fine-tune the SE2 decoder on object ring views (see the module docstring).")
     p.add_argument("--split", default="/fs/nexus-scratch/vinayakg/se3d/data/r5_split_250.json")
     p.add_argument("--train_list", default="/fs/nexus-projects/genwildsplat/vinayakg/se3d/objaverse_lowring_list.txt")
     p.add_argument("--steps", type=int, default=20000)
@@ -54,11 +71,10 @@ def main():
                    "prediction for the real object (12 views -> SE2 enc -> SE3D enc -> noise a ~ U[0, --se3d_max_angle] -> SE3D dec)")
     p.add_argument("--p_se3d", type=float, default=0.5)
     p.add_argument("--se3d_max_angle", type=float, default=60.0)
-    a = p.parse_args()
+    a = p.parse_args(argv)
     dist.init_process_group("nccl"); rank, ws = dist.get_rank(), dist.get_world_size()
     lr_ = int(os.environ.get("LOCAL_RANK", 0)); torch.cuda.set_device(lr_)
     from se3d.eval.metrics import _lpips_net, lpips, psnr
-    from se3d.routes.r5_sphere3d import load_views
     from se3d.se2.wrapper import SE2
 
     S = json.load(open(a.split)); seen = set(S["train"]) | set(S["test"])
@@ -71,7 +87,7 @@ def main():
     dec.train().requires_grad_(True)
     m3 = None
     if a.se3d_ckpt:
-        from se3d.routes.r5_sphere3d import load_se3d, sph
+        from se3d.routes.r5_se3d.model import load_se3d, sph
         m3, _ = load_se3d(a.se3d_ckpt); m3.requires_grad_(False)
     ema = copy.deepcopy(dec).eval().requires_grad_(False)
     ddp = torch.nn.parallel.DistributedDataParallel(dec, device_ids=[lr_], find_unused_parameters=True)
@@ -111,7 +127,7 @@ def main():
         hist.append({"step": 0, **validate(ema)}); print("val@0 (released decoder)", hist[-1], flush=True)
     t0 = time.time()
     for step in range(start + 1, a.steps + 1):
-        lr = a.lr * min(1.0, step / a.warmup) if step < a.warmup else a.min_lr + 0.5 * (a.lr - a.min_lr) * (1 + math.cos(math.pi * (step - a.warmup) / max(1, a.steps - a.warmup)))
+        lr = lr_at(step, a.lr, a.min_lr, a.warmup, a.steps)
         for g in opt.param_groups:
             g["lr"] = lr
         try:

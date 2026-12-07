@@ -1,12 +1,25 @@
 """
-SE3D generation: sampling-schedule sweep + generate many + automatic selection of the most realistic samples.
-Realism score (no GT): DINOv3 patch features (the frozen SE2 encoder, mean-pooled) of 4 views (0/90/180/270 deg), averaged
--> cosine similarity to the NEAREST real training object in a bank of --bank training objects. Calibration: the same score
-for the 250 held-out test objects (SE2 re-drawn, to match the decoded-image domain); a sample is "realistic" if its score
->= the 10th percentile of the test objects, and its object covers >= 2% of the image.
-Schedules: angles[0] = angle given to D3 for the first decode of pure noise; each later angle a = re-encode with E3,
-turn a degrees toward fresh noise, decode at a. clean = one more E3 -> D3 at angle 0 at the end.
-  python -m se3d.routes.se3d_gen_select --ckpt <ema ckpt> --split <split.json> --out <dir>
+SE3D sampling: the Sphere Encoder sampling loop, the realism score, and a sweep / generate / select tool.
+
+Sampling loop (`generate`): draw an object latent on the sphere, decode it at angles[0]; then for every later angle
+a: re-encode with the SE3D encoder, rotate a degrees toward fresh noise, decode at a. `clean=True` adds one more
+encode -> decode at angle 0. With a caption embedding `c` and guidance w != 1, every decode uses classifier-free
+guidance: null + w * (caption - null), put back on each view's sphere. Best setting: config "A" (85 deg x 4), w = 3.
+
+Realism score (no ground truth): DINOv3 features (the frozen SE2 encoder, mean-pooled patch tokens) of views
+0/90/180/270 deg, averaged -> cosine similarity to the NEAREST object of a bank of training objects. Calibration: the
+same score for the 250 held-out test objects (SE2 re-drawn, so they are in the decoded-image domain). A sample is
+"realistic" if its score >= the 10th percentile tau of the test objects and the object covers >= 2% of the image.
+
+Command line (sweep the CONFIGS on --n_sweep seeds, generate --n_gen with the best one, keep the best --n_best):
+    python -m se3d.routes.r5_se3d.sample --ckpt <ema ckpt> --split <split.json> --out <dir> [--gen_configs A]
+Outputs in --out: sweep_XX.jpg (8 samples per config), best_XX.jpg (sample above its nearest training object),
+random_XX.jpg, gen_select.json (all scores). Caption-conditioned scoring of a checkpoint: see scoreboard.py.
+
+Usage (import):
+    from se3d.routes.r5_se3d.sample import CONFIGS, config, generate
+    angles, clean = config("A")
+    lat = generate(model, seeds=[0, 1], angles=angles, clean=clean, K=12, c=caption_emb, w=3.0)   # [2, 12, 256, 384]
 """
 import argparse
 import json
@@ -20,8 +33,10 @@ import torch
 import torch.nn.functional as F
 from PIL import Image
 
-from se3d.routes.r5_sphere3d import Objects, Sphere3D, load_views, sph
+from se3d.routes.r5_se3d.data import Objects, load_views
+from se3d.routes.r5_se3d.model import load_se3d, sph
 
+# name -> (angles, clean). The letter is the short name used on command lines ("cfg:A", --gen_configs A).
 CONFIGS = {
     "A 85x4 (current)": ([85, 85, 85, 85], False),
     "B 85x8": ([85] * 8, False),
@@ -38,21 +53,41 @@ CONFIGS = {
 FV = [0, 3, 6, 9]  # feature views within the 12 (0, 90, 180, 270 deg)
 
 
+def config_name(letter):
+    """Short letter ("A") -> full CONFIGS key ("A 85x4 (current)")."""
+    return next(k for k in CONFIGS if k.startswith(letter.strip() + " "))
+
+
+def config(letter):
+    """Short letter -> (angles, clean)."""
+    return CONFIGS[config_name(letter)]
+
+
+def guidance_schedule(w, n_decodes):
+    """Guidance weight per decode: a number -> the same for all; a list -> per step, padded with its last value."""
+    ws = list(w) if isinstance(w, (list, tuple)) else [w] * n_decodes
+    return ws + [ws[-1]] * (n_decodes - len(ws))
+
+
 @torch.no_grad()
 def generate(m, seeds, angles, clean, K, rho=0.0, c=None, w=1.0):
-    """rho > 0 (view-slot latents only): tied noise - each view slot's noise = rho * one shared slot noise + sqrt(1 - rho^2) *
-    its own noise (real objects' slot latents have cosine ~0.4 with each other; independent noise has 0)."""
-    gens = [torch.Generator(device="cuda").manual_seed(int(s)) for s in seeds]
+    """Sample len(seeds) objects with the SE3D model m -> view latents [B, K, 256, 384] (float32).
+
+    Each seed has its own random generator, so a sample depends only on its seed. angles / clean: a CONFIGS entry.
+    c: caption embeddings [B, cond_dim] (None = unconditional); w: guidance weight (number or one per decode).
+    rho > 0 (ablation, view-slot latents only): tied noise, each view slot = rho * shared noise + sqrt(1 - rho^2) * own.
+    Runs on the device of m (bf16 autocast on CUDA, float32 on CPU)."""
+    dev = next(m.parameters()).device
+    gens = [torch.Generator(device=dev).manual_seed(int(s)) for s in seeds]
 
     def rnd():
-        z = torch.stack([torch.randn(m.n_lat, m.C_lat, device="cuda", generator=g) for g in gens])
+        z = torch.stack([torch.randn(m.n_lat, m.C_lat, device=dev, generator=g) for g in gens])
         if rho > 0:
-            sh = torch.stack([torch.randn(256, m.C_lat, device="cuda", generator=g) for g in gens])
+            sh = torch.stack([torch.randn(256, m.C_lat, device=dev, generator=g) for g in gens])
             z = rho * sh.repeat(1, m.n_lat // 256, 1) + math.sqrt(1 - rho ** 2) * z
         return sph(z)
     B = len(seeds)
-    ws = list(w) if isinstance(w, (list, tuple)) else [w] * (len(angles) + 1)  # guidance per decode step (schedule)
-    ws += [ws[-1]] * (len(angles) + 1 - len(ws))
+    ws = guidance_schedule(w, len(angles) + 1)
 
     def dec(z, ang, w):  # classifier-free guidance: null + w * (caption - null), back on each view's sphere
         if c is None or w == 1.0:
@@ -60,50 +95,74 @@ def generate(m, seeds, angles, clean, K, rho=0.0, c=None, w=1.0):
         dc, du = m.decode(z, ang, c).float(), m.decode(z, ang, None).float()
         g = du + w * (dc - du)
         return sph(g.flatten(0, 1)).view_as(g)
-    with torch.autocast("cuda", dtype=torch.bfloat16):
-        out = dec(rnd(), torch.full((B,), float(angles[0]), device="cuda"), ws[0])
+    with torch.autocast(dev.type, dtype=torch.bfloat16, enabled=dev.type == "cuda"):
+        out = dec(rnd(), torch.full((B,), float(angles[0]), device=dev), ws[0])
         for i, a in enumerate(angles[1:], 1):
             t = math.radians(a); zz = m.encode(out).float()
-            out = dec(math.cos(t) * zz + math.sin(t) * rnd(), torch.full((B,), float(a), device="cuda"), ws[i])
+            out = dec(math.cos(t) * zz + math.sin(t) * rnd(), torch.full((B,), float(a), device=dev), ws[i])
         if clean:
-            out = dec(m.encode(out), torch.zeros(B, device="cuda"), ws[len(angles)])
-    return out  # [B, K, 256, 384]
+            out = dec(m.encode(out), torch.zeros(B, device=dev), ws[len(angles)])
+    return out
 
 
-def strip(rows):  # list of [K,3,H,W] in [0,1] -> uint8 image, rows stacked
+@torch.no_grad()
+def realism_features(se2, x01):
+    """[N, V, 3, H, W] images in [0, 1] -> [N, 384] unit vectors: SE2 (DINOv3) patch tokens mean-pooled per view,
+    normalised, averaged over the V views, normalised again."""
+    N, V = x01.shape[:2]
+    t = torch.cat([se2.encode_tokens(c * 2 - 1).mean(1) for c in x01.flatten(0, 1).split(48)])
+    return F.normalize(F.normalize(t, dim=1).view(N, V, -1).mean(1), dim=1)
+
+
+def fg_fraction(x01):
+    """[..., V, 3, H, W] in [0, 1] -> share of non-white pixels (any channel < 0.97) per sample [...]."""
+    return (x01.amin(-3) < 0.97).float().mean((-3, -2, -1))
+
+
+def select_diverse(sims, nns, fgs, fts, n_best, min_fg=0.02, max_cos=0.97):
+    """Greedy pick of up to n_best samples by descending realism score sims [N]: skip samples with foreground < min_fg,
+    samples whose nearest training object nns [N] is already used, and near-duplicates (feature cosine > max_cos with
+    a chosen sample; fts [N, D] unit vectors). Returns the chosen indices."""
+    chosen, used_nn = [], set()
+    for i in np.argsort(-np.asarray(sims)):
+        if fgs[i] < min_fg or int(nns[i]) in used_nn:
+            continue
+        if chosen and (fts[i] @ fts[chosen].T).max().item() > max_cos:
+            continue
+        chosen.append(int(i)); used_nn.add(int(nns[i]))
+        if len(chosen) == n_best:
+            break
+    return chosen
+
+
+def strip(rows):
+    """List of [K, 3, H, W] tensors in [0, 1] -> one PIL image: the K views of a row side by side, rows stacked."""
     s = torch.cat([torch.cat(list(r.cpu()), 2) for r in rows], 1)
     return Image.fromarray((s.clamp(0, 1).permute(1, 2, 0).numpy() * 255).round().astype(np.uint8))
 
 
-def main():
-    p = argparse.ArgumentParser()
-    p.add_argument("--ckpt", required=True)
-    p.add_argument("--split", required=True)
+def main(argv=None):
+    p = argparse.ArgumentParser(description="SE3D sampling sweep + generation + automatic selection (see the module docstring).")
+    p.add_argument("--ckpt", required=True, help="SE3D checkpoint (EMA weights are used)")
+    p.add_argument("--split", required=True, help="split json {train, test}")
     p.add_argument("--out", required=True)
-    p.add_argument("--bank", type=int, default=3000)
-    p.add_argument("--n_sweep", type=int, default=64)
-    p.add_argument("--n_gen", type=int, default=500)
+    p.add_argument("--bank", type=int, default=3000, help="training objects in the nearest-neighbour bank")
+    p.add_argument("--n_sweep", type=int, default=64, help="seeds per config in the sweep")
+    p.add_argument("--n_gen", type=int, default=500, help="samples per generation config")
     p.add_argument("--n_best", type=int, default=50)
     p.add_argument("--n_random", type=int, default=16)
     p.add_argument("--batch", type=int, default=8)
     p.add_argument("--gen_configs", default="", help="comma list of config letters (e.g. F,E,I) to generate with; default = picked by the sweep")
     p.add_argument("--sweep_from", default="", help="reuse the sweep of an earlier gen_select.json (skips the sweep)")
-    a = p.parse_args()
+    a = p.parse_args(argv)
     from se3d.se2.wrapper import SE2
 
     os.makedirs(a.out, exist_ok=True)
-    ck = torch.load(a.ckpt, map_location="cuda", weights_only=False)
+    m, ck = load_se3d(a.ckpt)
     views = ck["views"]; K = len(views)
-    from se3d.routes.r5_sphere3d import load_se3d
-    m, _ = load_se3d(a.ckpt)
     se2 = SE2("large-fdlite-256")
     dec = lambda zv: torch.cat([se2.to01(se2.decode(c, None, 0.0)) for c in zv.split(24)]).clamp(0, 1)
-
-    @torch.no_grad()
-    def feat(x01):  # [N, V, 3, H, W] in [0,1] -> [N, 384] unit vectors
-        N, V = x01.shape[:2]
-        t = torch.cat([se2.encode_tokens(c * 2 - 1).mean(1) for c in x01.flatten(0, 1).split(48)])
-        return F.normalize(F.normalize(t, dim=1).view(N, V, -1).mean(1), dim=1)
+    feat = lambda x01: realism_features(se2, x01)
 
     S = json.load(open(a.split))
     random.seed(1)
@@ -119,7 +178,7 @@ def main():
             cal.append((feat(xs) @ bank.T).max(1).values)
     cal = torch.cat(cal).cpu().numpy()
     tau = float(np.percentile(cal, 10))
-    print(f"calibration (250 test objects): NN sim median {np.median(cal):.4f}, 10th pct tau {tau:.4f}", flush=True)
+    print(f"calibration ({len(cal)} test objects): NN sim median {np.median(cal):.4f}, 10th pct tau {tau:.4f}", flush=True)
 
     @torch.no_grad()
     def run(seeds, angles, clean, keep_imgs=0):
@@ -130,7 +189,7 @@ def main():
             x = dec(out.flatten(0, 1)).view(len(sd), K, 3, 256, 256)
             f = feat(x[:, FV]); s = f @ bank.T
             sims.append(s.max(1).values); nns.append(s.argmax(1)); fts.append(f)
-            fgs.append((x.amin(2) < 0.97).float().mean((1, 2, 3)))
+            fgs.append(fg_fraction(x))
             if len(imgs) * a.batch < keep_imgs:
                 imgs.append(x.cpu())
         sims, nns, fgs, fts = torch.cat(sims).cpu().numpy(), torch.cat(nns).cpu().numpy(), torch.cat(fgs).cpu().numpy(), torch.cat(fts)
@@ -151,35 +210,25 @@ def main():
         strip(list(small)).save(osp.join(a.out, f"sweep_{ci:02d}.jpg"), quality=88)
         print("SWEEP", name, json.dumps({k: (round(v, 4) if isinstance(v, float) else v) for k, v in sweep[name].items()}), flush=True)
     base_div = sweep["A 85x4 (current)"]["diversity"]
-    ok = {k: v for k, v in sweep.items() if v["diversity"] >= 0.8 * base_div}
+    ok = {k: v for k, v in sweep.items() if v["diversity"] >= 0.8 * base_div}  # do not trade away diversity
     best = max(ok, key=lambda k: (ok[k]["pct_realistic"], ok[k]["mean_sim"]))
-    gcfg = [next(k for k in CONFIGS if k.startswith(c.strip() + " ")) for c in a.gen_configs.split(",")] if a.gen_configs else [best]
+    gcfg = [config_name(c) for c in a.gen_configs.split(",")] if a.gen_configs else [best]
     print("GEN_CONFIGS", gcfg, flush=True)
 
-    # 2) generate many with the best schedule and select
+    # 2) generate many with the chosen schedule(s) and select
     parts = [run(list(range(1000 + ci * a.n_gen, 1000 + (ci + 1) * a.n_gen)), *CONFIGS[c]) for ci, c in enumerate(gcfg)]
     gseeds = [s for ci in range(len(gcfg)) for s in range(1000 + ci * a.n_gen, 1000 + (ci + 1) * a.n_gen)]
     gcfg_of = [c for c in gcfg for _ in range(a.n_gen)]
     sims, nns, fgs = (np.concatenate([q[j] for q in parts]) for j in range(3))
     fts = torch.cat([q[3] for q in parts])
     real = (sims >= tau) & (fgs >= 0.02)
-    order = np.argsort(-sims)
-    chosen, used_nn = [], set()
-    for i in order:
-        if fgs[i] < 0.02 or nns[i] in used_nn:
-            continue
-        if chosen and (fts[i] @ fts[chosen].T).max().item() > 0.97:  # near-duplicate of a chosen sample
-            continue
-        chosen.append(int(i)); used_nn.add(int(nns[i]))
-        if len(chosen) == a.n_best:
-            break
+    chosen = select_diverse(sims, nns, fgs, fts, a.n_best)
     rand = [i for i in range(len(gseeds)) if i not in set(chosen)][: a.n_random]
     recs = []
     for tag, idx in (("best", chosen), ("random", rand)):
         for k, i in enumerate(idx):
             out = generate(m, [gseeds[i]], *CONFIGS[gcfg_of[i]], K)
-            x = dec(out[0])
-            rows = [x]
+            rows = [dec(out[0])]
             if tag == "best":
                 rows.append(load_views(bank_dirs[nns[i]], views).cuda())
             strip(rows).save(osp.join(a.out, f"{tag}_{k:02d}.jpg"), quality=90)
