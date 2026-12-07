@@ -1,11 +1,29 @@
 """
-Per-object evaluation of a trained R3 adapter on its HELD-OUT target views
-(view index % 7 == 3), every held-out view paired with several training-view
-sources. Decoding variants: angle a in {0,10,20,30}, then 0-2 SE2 refinement
-loops (encode -> rotate toward the shared e by a_loop -> decode) at a_loop in
-{20, 40}. Reports PSNR / SSIM / LPIPS (full image, white background) per variant,
-plus the copy-source baseline and the ceiling D(F(E(x_tgt))).
-Usage: python -m se3d.routes.r3_adapter.eval --root ... --object ... --adapter ... [--decoder_ckpt ...]
+Per-object evaluation of a trained camera adapter on held-out views of one object.
+
+What it does
+    Targets are the object's held-out views (view index % 7 == 3); every target is paired
+    with --n_sources random training views as the single source photo. For each pair the
+    adapter predicts the target tokens, and several decoding variants are scored:
+      - a<A>            : decode the prediction at angle A in {0, 10, 20, 30} toward a fixed noise e
+      - a<A>_loop<k>@<L>: then k in {1, 2} SE2 refinement loops (encode -> rotate toward e by
+                          L in --loop_alphas -> decode)
+      - chain_*         : (--chain) predict through a middle camera, src -> mid -> tgt
+      - cyc_a<A>        : (--cycle_steps > 0) cycle-consistency latent refinement (cycle_refine)
+      - copy_src        : baseline, decode the source tokens unchanged
+      - ceiling         : decode the target's own tokens D(F(E(x_tgt)))
+    Metrics: PSNR / SSIM / LPIPS on the full 256x256 image (white background).
+
+Usage
+    python -m se3d.routes.r3_adapter.eval --root <renders> --object <name> \
+        --adapter <run>/adapter_best.pt --out <prefix> [--decoder_ckpt ...] [--chain] [--cycle_steps N]
+    The architecture and camera normalisation come from <run>/config.json when it exists.
+    Needs one CUDA GPU and the SE2 weights.
+
+Outputs
+    <prefix>.json: {"object", "n_pairs", "best_variant", "summary": {variant: {psnr, ssim, lpips}},
+                    "n_per_variant"}
+    <prefix>.png : up to 8 rows of  source | a0 | best variant | ceiling | GT.
 """
 import argparse
 import json
@@ -13,26 +31,37 @@ import os.path as osp
 
 import numpy as np
 import torch
+import torch.nn.functional as F
 from torchvision.utils import save_image
 
 from se3d.eval.metrics import lpips, psnr, ssim
 from se3d.geometry.cameras import look_at_w2c
-from se3d.routes.r3_adapter.data import ObjaverseViews, camera_scale, normalise_cameras
-import torch.nn.functional as F
-from se3d.routes.r3_adapter.model import build_adapter
+from se3d.routes.r3_adapter.data import ObjaverseViews, camera_scale, held_out_views
+from se3d.routes.r3_adapter.model import build_adapter, load_train_args
 from se3d.se2.wrapper import SE2
+
+BASELINES = ("copy_src", "ceiling")
 
 
 def cycle_refine(se2, net, z_init, tok_src, K_src, K_tgt, w2c_tgt_rel_to_src, steps, lr=1e-2, mu=1.0, a_dec=0.0):
     """Latent-only test-time refinement: optimise the target latent z so that mapping
     D(z) BACK to the source camera with the frozen adapter reproduces the source
-    tokens. Cameras for the reverse call are re-expressed relative to the target."""
+    tokens. Cameras for the reverse call are re-expressed relative to the target.
+
+    Args:
+        se2: SE2 wrapper (spherify / decode / encode_tokens).  net: frozen adapter.
+        z_init [1,256,384]: spherified prediction.  tok_src [1,256,384]: source tokens.
+        K_src, K_tgt [1,3,3]; w2c_tgt_rel_to_src [4,4]: target camera in the source frame.
+        steps: Adam steps.  mu: weight of the cosine anchor to z_init.  a_dec: decoding angle.
+    Returns: refined latent on the sphere, same shape as z_init.
+    """
+    dev = z_init.device
     # rigid change of reference (keeps the forward pass's normalised scale):
     # target becomes identity, source becomes inv(w2c_tgt)
     wt = w2c_tgt_rel_to_src.cpu().numpy().astype(np.float64)
     back = np.stack([np.linalg.inv(wt), np.eye(4)])  # [src rel. to tgt, tgt]
-    w_t = torch.tensor(back[1:2], dtype=torch.float32, device="cuda")[None]  # new source = target view
-    w_s = torch.tensor(back[0:1], dtype=torch.float32, device="cuda")[None]
+    w_t = torch.tensor(back[1:2], dtype=torch.float32, device=dev)[None]  # new source = target view
+    w_s = torch.tensor(back[0:1], dtype=torch.float32, device=dev)[None]
     u = z_init.clone().requires_grad_(True)
     opt = torch.optim.Adam([u], lr=lr)
     for _ in range(steps):
@@ -49,8 +78,47 @@ def cycle_refine(se2, net, z_init, tok_src, K_src, K_tgt, w2c_tgt_rel_to_src, st
     return se2.spherify(u.detach())
 
 
-def main():
-    p = argparse.ArgumentParser()
+def source_target_pairs(n_views, n_sources, max_view=0):
+    """(source, target) view pairs: each held-out view (% 7 == 3) with n_sources distinct
+    training views drawn by a fixed RNG (seed 0). max_view > 0 keeps only views < max_view."""
+    nv = min(n_views, max_view) if max_view else n_views
+    held = held_out_views(nv)
+    train_v = [v for v in range(nv) if v not in held]
+    rng = np.random.default_rng(0)
+    return [(int(s), t) for t in held for s in rng.choice(train_v, n_sources, replace=False)]
+
+
+def middle_camera_centre(cs, ct):
+    """Camera centre halfway along the arc between centres cs and ct around the origin
+    (radius = mean of both radii); None when the two are nearly opposite (cos < -0.95)."""
+    if not (np.dot(cs, ct) / (np.linalg.norm(cs) * np.linalg.norm(ct)) > -0.95):  # also None for NaN
+        return None
+    cm = (cs / np.linalg.norm(cs) + ct / np.linalg.norm(ct))
+    return cm / np.linalg.norm(cm) * 0.5 * (np.linalg.norm(cs) + np.linalg.norm(ct))
+
+
+def relative_w2c(W_ref, W_tgt, W_all, cam_norm):
+    """Target camera relative to a reference camera, translation scaled like training
+    (camera_scale with the reference as source). Returns a 4x4 numpy array."""
+    r = W_tgt @ np.linalg.inv(W_ref)
+    r = r.copy()
+    r[:3, 3] *= camera_scale(W_ref, W_all, cam_norm)
+    return r
+
+
+def summarise(res):
+    """{variant: {metric: [values]}} -> {variant: {metric: mean}}."""
+    return {k: {m: float(np.mean(v[m])) for m in v} for k, v in res.items()}
+
+
+def best_variant(summ):
+    """Adapter variant with the lowest mean LPIPS (baselines and chain variants excluded)."""
+    return min((k for k in summ if k not in BASELINES and not k.startswith("chain")), key=lambda k: summ[k]["lpips"])
+
+
+def build_parser():
+    """Command-line options of the per-object evaluation."""
+    p = argparse.ArgumentParser(description="Evaluate a camera adapter on held-out views of one object.")
     p.add_argument("--root", required=True)
     p.add_argument("--object", required=True)
     p.add_argument("--adapter", required=True)
@@ -67,27 +135,24 @@ def main():
     p.add_argument("--max_view", type=int, default=0,
                    help=">0: score only views < max_view (same held-out targets/sources as a smaller render set)")
     p.add_argument("--out", required=True)
-    args = p.parse_args()
+    return p
+
+
+def main():
+    args = build_parser().parse_args()
     se2 = SE2("large-fdlite-256", decoder_ckpt=args.decoder_ckpt)
-    cfgp_ = osp.join(osp.dirname(args.adapter), "config.json")
-    ca = json.load(open(cfgp_))["args"] if osp.exists(cfgp_) else {"width": args.width, "depth": args.depth, "heads": args.heads}
-    net = build_adapter(ca).cuda().eval()  # architecture and size from its own training config
+    # architecture and size from the checkpoint's own training config (CLI sizes only as a fallback)
+    ca = load_train_args(args.adapter, {"width": args.width, "depth": args.depth, "heads": args.heads})
+    net = build_adapter(ca).cuda().eval()
     net.load_state_dict(torch.load(args.adapter, map_location="cpu", weights_only=True))
+    cam_norm = ca.get("cam_norm", "all_views")
     meta = json.load(open(osp.join(args.root, args.object, "cameras.json")))
-    nv = len(meta["frames"])
-    if args.max_view:
-        nv = min(nv, args.max_view)
-    held = [v for v in range(nv) if v % 7 == 3]
-    train_v = [v for v in range(nv) if v not in held]
-    rng = np.random.default_rng(0)
-    pairs = [(int(s), t) for t in held for s in rng.choice(train_v, args.n_sources, replace=False)]
-    cfgp = osp.join(osp.dirname(args.adapter), "config.json")
-    cam_norm = json.load(open(cfgp))["args"].get("cam_norm", "all_views") if osp.exists(cfgp) else "all_views"
+    pairs = source_target_pairs(len(meta["frames"]), args.n_sources, args.max_view)
     ds = ObjaverseViews(args.root, [args.object], 1, 1, cam_norm=cam_norm)
     res, imgs = {}, {}
     e = se2.sample_noise(1, torch.Generator(device="cuda").manual_seed(0))
     for (s, t) in pairs:
-        ds.src_views, ds.tgt_views = [s], [t]
+        ds.src_views, ds.tgt_views = [s], [t]  # one-element pools -> the item is exactly (s, t)
         it = ds[0]
         x = it["x"].cuda()
         with torch.no_grad():
@@ -112,17 +177,13 @@ def main():
                 # with the adapter's own normalisation
                 Wr = np.stack([np.array(f["w2c"], dtype=np.float64) for f in meta["frames"]])
                 cs, ct = (np.linalg.inv(Wr[s_])[:3, 3] for s_ in (s, t))
-                if np.dot(cs, ct) / (np.linalg.norm(cs) * np.linalg.norm(ct)) > -0.95:
-                    cm = (cs / np.linalg.norm(cs) + ct / np.linalg.norm(ct))
-                    cm = cm / np.linalg.norm(cm) * 0.5 * (np.linalg.norm(cs) + np.linalg.norm(ct))
+                cm = middle_camera_centre(cs, ct)
+                if cm is not None:
                     Wm = look_at_w2c(cm)
                     Kt = it["K"][1:2].cuda()
 
                     def rel_to(W_ref, W_tgt):
-                        r = W_tgt @ np.linalg.inv(W_ref)
-                        r = r.copy()
-                        r[:3, 3] *= camera_scale(W_ref, Wr, cam_norm)
-                        return torch.tensor(r, dtype=torch.float32, device="cuda")
+                        return torch.tensor(relative_w2c(W_ref, W_tgt, Wr, cam_norm), dtype=torch.float32, device="cuda")
 
                     I4 = torch.eye(4, device="cuda")
                     tok_m = net(tok[None, :1], it["K"][None, :1].cuda(), I4[None, None], Kt[None], rel_to(Wr[s], Wm)[None, None])[0].float()
@@ -144,8 +205,8 @@ def main():
                 imgs.setdefault(name, []).append(img[0])
             imgs.setdefault("src", []).append(x[0])
             imgs.setdefault("gt", []).append(gt[0])
-    summ = {k: {m: float(np.mean(v[m])) for m in v} for k, v in res.items()}
-    best = min((k for k in summ if k not in ("copy_src", "ceiling") and not k.startswith("chain")), key=lambda k: summ[k]["lpips"])
+    summ = summarise(res)
+    best = best_variant(summ)
     n_per = {k: len(v["lpips"]) for k, v in res.items()}
     out = {"object": args.object, "n_pairs": len(pairs), "best_variant": best, "summary": summ, "n_per_variant": n_per}
     json.dump(out, open(args.out + ".json", "w"), indent=1)

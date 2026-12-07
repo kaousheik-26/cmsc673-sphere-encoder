@@ -1,9 +1,24 @@
 """
-R3 data: G-Objaverse CC-BY renders prepared by se3d/data/prep_objaverse.py
-(<root>/<obj>/{NN.png RGBA 256, cameras.json}). One item = one object:
-S source views + T target views, images on white, cameras made RELATIVE to the
-first source (its w2c becomes identity) and scaled so every camera centre lies in
-[-2, 2]^3 (SEVA-style normalisation).
+Dataset and camera normalisation for the camera adapter.
+
+What it does
+    Reads multi-view object renders in the layout written by se3d/data/prep_objaverse.py
+    (G-Objaverse CC-BY renders), se3d/data/render_train_views.py (GSO training renders) and
+    se3d/data/render_gso.py (GSO evaluation rings):
+
+        <root>/<object>/{NN.png (RGBA, 256x256), cameras.json}
+        cameras.json = {"K": 3x3 (optional per frame), "frames": [{"file", "w2c" (4x4 OpenCV)}, ...]}
+
+    One dataset item = one object: S source views + T target views, composited on white,
+    cameras made RELATIVE to the first source view (its w2c becomes the identity) and
+    translations rescaled (`camera_scale`): either every camera centre of the object lies in
+    [-2, 2]^3 ("all_views", SEVA-style) or the source camera sits at distance 1 from the
+    object centre ("src_dist", used by the best checkpoint).
+
+Usage
+    from se3d.routes.r3_adapter.data import ObjaverseViews
+    ds = ObjaverseViews("/path/to/renders", n_src=1, n_tgt=3, cam_norm="src_dist")
+    item = ds[0]   # {"x": [V,3,H,W] in [0,1], "alpha": [V,H,W], "K": [V,3,3], "w2c": [V,4,4], "scale", "obj"}
 """
 import json
 import os
@@ -16,7 +31,18 @@ from PIL import Image
 from torch.utils.data import Dataset
 
 
+def list_objects(root):
+    """Sorted names of the object folders under `root` that contain a cameras.json."""
+    return sorted(o for o in os.listdir(root) if osp.exists(osp.join(root, o, "cameras.json")))
+
+
+def held_out_views(n_views):
+    """View indices held out as targets on seen objects: every view with index % 7 == 3."""
+    return [v for v in range(n_views) if v % 7 == 3]
+
+
 def load_rgba_white(path):
+    """RGBA image file -> (RGB composited on white [H,W,3], alpha [H,W]), float32 in [0, 1]."""
     a = np.asarray(Image.open(path).convert("RGBA"), dtype=np.float32) / 255.0
     return a[..., :3] * a[..., 3:] + (1 - a[..., 3:]), a[..., 3]
 
@@ -37,7 +63,7 @@ def camera_scale(w2c_ref, all_w2cs=None, mode="all_views", bound=2.0):
 
 
 def normalise_cameras(w2cs, ref, all_w2cs=None, bound=2.0, mode="all_views"):
-    """w2cs [V,4,4] -> relative to w2cs[ref] (identity), translations scaled by camera_scale."""
+    """w2cs [V,4,4] -> (relative to w2cs[ref] (identity), translations scaled by camera_scale; scale)."""
     T0 = np.linalg.inv(w2cs[ref])
     rel = np.stack([w @ T0 for w in w2cs])
     s = camera_scale(w2cs[ref], w2cs if all_w2cs is None else all_w2cs, mode, bound)
@@ -46,11 +72,25 @@ def normalise_cameras(w2cs, ref, all_w2cs=None, bound=2.0, mode="all_views"):
 
 
 class ObjaverseViews(Dataset):
+    """Multi-view object dataset (one item = S source + T target views of one object).
+
+    Args:
+        root: folder with one sub-folder per object. Entries of `objects` may also be absolute
+            paths (osp.join keeps them), which is how mixed training lists are read.
+        objects: object folder names; default = every folder in `root` with a cameras.json.
+        n_src, n_tgt: number of source / target views per item.
+        seed, deterministic: deterministic=True draws the views of item i from
+            random.Random(seed * 1000003 + i) (validation); otherwise from the global RNG.
+        src_views, tgt_views: optional pools of view indices for sources / targets.
+        length: dataset length (default: number of objects); item i uses object i % n_objects.
+        cam_norm: "all_views" or "src_dist" (see camera_scale).
+    """
+
     def __init__(self, root, objects=None, n_src=1, n_tgt=3, seed=0, deterministic=False,
                  src_views=None, tgt_views=None, length=None, cam_norm="all_views"):
         self.root = root
         self.cam_norm = cam_norm
-        objs = objects or sorted(o for o in os.listdir(root) if osp.exists(osp.join(root, o, "cameras.json")))
+        objs = objects or list_objects(root)
         self.objs = objs
         self.n_src, self.n_tgt = n_src, n_tgt
         self.seed = seed
@@ -66,6 +106,7 @@ class ObjaverseViews(Dataset):
         meta = json.load(open(osp.join(self.root, self.objs[oi], "cameras.json")))
         fr = meta["frames"]
         rng = random.Random(self.seed * 1000003 + i) if self.deterministic else random
+        # pick source views first, then distinct target views
         if self.src_views is None:
             pick = rng.sample(range(len(fr)), self.n_src + self.n_tgt)
         else:
@@ -76,6 +117,7 @@ class ObjaverseViews(Dataset):
         imgs, alphas = zip(*[load_rgba_white(osp.join(self.root, self.objs[i], fr[k]["file"])) for k in pick])
         w2c = np.stack([np.array(fr[k]["w2c"], dtype=np.float64) for k in pick])
         K = np.stack([np.array(fr[k].get("K", meta.get("K")), dtype=np.float64) for k in pick])
+        # the "all_views" scale uses every camera of the object, not only the picked ones
         all_w2c = np.stack([np.array(f["w2c"], dtype=np.float64) for f in fr])
         rel, s = normalise_cameras(w2c, 0, all_w2c, mode=self.cam_norm)
         t = lambda a: torch.tensor(np.stack(a) if isinstance(a, (list, tuple)) else a, dtype=torch.float32)
