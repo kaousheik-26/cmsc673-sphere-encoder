@@ -13,6 +13,17 @@ Per scene (source image x0 + target cameras, autoregressive order):
   toward its GS render with low-a HQS steps, refit.
 Evaluation (GSO dev / GSO30): per-view metrics vs GT, GS fit on the views ->
 held-out GT views (interleaved inside the generated arc, extrapolated outside).
+
+Usage (needs a CUDA GPU, the SE2 checkpoint, MoGe-2 and the GSO dev renders):
+    python -m se3d.routes.r1_warp_fill --out <dir> [--objects hat shoe1] [--max_az 90] [--video]
+    Every R1Config field is also a flag, e.g. --schedule 75 45 25 --lam 1.0 --hard_paste true.
+Library:
+    from se3d.routes.r1_warp_fill import R1, R1Config
+    views, inter, info, P = R1(R1Config()).run_cams(x0, alpha0, K, w2c0, targets, scale_fn)
+
+Outputs (in --out): metrics.json (config, summary, per object), <obj>_steps.png (warp |
+pre-fill | output | GT per target), <obj>_ring.png, optional <obj>_video.mp4 and
+<obj>_views/*.npz (with --save_views true).
 """
 import argparse
 import dataclasses
@@ -39,6 +50,7 @@ from se3d.se2.wrapper import SE2
 
 @dataclass
 class R1Config:
+    """All R1 settings; each field is also a command-line flag of main()."""
     model: str = "large-fdlite-256"
     decoder_ckpt: str = ""          # fine-tuned decoder (empty = released weights)
     schedule: list = field(default_factory=lambda: [75, 45, 25])  # best on 5/5 dev objects (was 75x3,45x2,25x2)
@@ -146,6 +158,7 @@ def orbit_unitbox_scale(d, m, K, w2c, radius):
 
 
 def hull_mask(known_obj, dilate_px):
+    """known_obj [H,W] bool -> filled convex hull of its pixels, dilated by dilate_px (3x3 steps)."""
     k = known_obj.cpu().numpy().astype(np.uint8)
     h = np.zeros_like(k)
     pts = cv2.findNonZero(k)
@@ -157,6 +170,8 @@ def hull_mask(known_obj, dilate_px):
 
 
 class R1:
+    """Warp-and-fill generator: frozen SE2 projector + MoGe-2 depth + a growing point cloud."""
+
     def __init__(self, cfg: R1Config):
         self.cfg = cfg
         self.se2 = SE2(cfg.model, decoder_ckpt=cfg.decoder_ckpt or None)
@@ -165,6 +180,7 @@ class R1:
 
     # ------------------------------------------------------------ helpers
     def class_label(self, x01):
+        """Class label for SE2 (None in 'null' mode, else the ImageNet classifier's top class)."""
         if self.cfg.class_mode == "null":
             return None
         if self._clf is None:
@@ -215,6 +231,7 @@ class R1:
             return se2.to01(se2.decode(se2.spherify(u), y, 0.0))[0]
 
     def target_order(self, azs):
+        """Order of the target azimuths: by |az| alternating +/- sides, or all + then all -."""
         if self.cfg.order == "alternate":
             return sorted(azs, key=lambda a: (abs(a), -np.sign(a)))
         return sorted([a for a in azs if a > 0]) + sorted([a for a in azs if a < 0], reverse=True)
@@ -320,6 +337,7 @@ class R1:
         return views, inter, {"gen_seconds": gen_time, "n_points": P.n}, P
 
     def fit(self, views, K, P=None, iters=None):
+        """Fit a gsplat model to all views, initialised from the point cloud P (required)."""
         imgs = torch.stack([v["rgb"] for v in views])
         w2cs = torch.stack([v["w2c"] for v in views])
         K = torch.stack([torch.as_tensor(v["K"], dtype=torch.float32, device=imgs.device) for v in views])
@@ -344,13 +362,27 @@ def oracle_depth_fn(obj, K):
     return lambda az: rend.render(mesh, Kn, orbit_w2c(az, 30.0, 1.5), 256, 256)["depth"]
 
 
+def target_azimuths(max_az, step_deg):
+    """Target azimuths -max_az..max_az in step_deg steps, without the source azimuth 0."""
+    return [a for a in np.arange(-max_az, max_az + 1e-6, step_deg) if abs(a) > 1e-6]
+
+
+def split_ring(r_az, max_az, targets):
+    """Held-out ring cameras: inside the generated arc (> 1 deg from every generated camera)
+    and outside it (extrapolated). r_az in [-180, 180). Returns (inside, outside) index lists."""
+    inside = [i for i, a in enumerate(r_az) if abs(a) < max_az - 1e-6 and min(abs(a - t) for t in [0.0] + list(targets)) > 1.0]
+    outside = [i for i, a in enumerate(r_az) if abs(a) > max_az + 1e-6]
+    return inside, outside
+
+
 def run_gso(args, cfg):
+    """Run R1 on each GSO dev object and score views and GS fits; writes the files listed above."""
     from se3d.gs.gt_ceiling import DATA, eval_views, load_views
 
     r1 = R1(cfg)
     out_root = args.out
     os.makedirs(out_root, exist_ok=True)
-    targets = [a for a in np.arange(-args.max_az, args.max_az + 1e-6, cfg.step_deg) if abs(a) > 1e-6]
+    targets = target_azimuths(args.max_az, cfg.step_deg)
     per = {}
     for obj in args.objects:
         dev_v = load_views(osp.join(DATA, "dev_orbit", obj))
@@ -375,8 +407,7 @@ def run_gso(args, cfg):
         # GS on generated views vs GS on GT views at the same cameras, held-out GT
         ring = load_views(osp.join(DATA, "ring32", obj))
         r_az = [((fr["azimuth"] + 180) % 360) - 180 for fr in ring["frames"]]
-        inside = [i for i, a in enumerate(r_az) if abs(a) < args.max_az - 1e-6 and min(abs(a - t) for t in [0.0] + list(targets)) > 1.0]
-        outside = [i for i, a in enumerate(r_az) if abs(a) > args.max_az + 1e-6]
+        inside, outside = split_ring(r_az, args.max_az, targets)
         sub = lambda idx: {k: (v[idx] if torch.is_tensor(v) and v.ndim > 2 else v) for k, v in ring.items() if k != "frames"}
         gs = r1.fit(views, K, P)
         gs_m = {"interleaved": eval_views(gs, sub(inside))[0], "extrapolated": eval_views(gs, sub(outside))[0]}
@@ -440,22 +471,31 @@ def run_gso(args, cfg):
     print("R1_DONE")
 
 
-def main():
+def build_parser():
+    """Command-line flags: run options plus one flag per R1Config field (default None = keep the config default)."""
     p = argparse.ArgumentParser()
     p.add_argument("--objects", nargs="+", default=["bell", "chicken", "hat", "shoe1", "teapot", "toaster", "turtle"])
     p.add_argument("--max_az", type=float, default=90.0)
     p.add_argument("--video", action="store_true", help="also write a smooth-path mp4 (true | GS of our views | GS of true views)")
     p.add_argument("--out", required=True)
     for f in dataclasses.fields(R1Config):
-        t = f.type if f.type in (int, float, str) else None
         if f.type in ("int", "float", "str", int, float, str):
             p.add_argument(f"--{f.name}", type={"int": int, "float": float, "str": str}.get(f.type, f.type), default=None)
         elif f.type in ("bool", bool):
             p.add_argument(f"--{f.name}", type=lambda s: s.lower() in ("1", "true", "yes"), default=None)
         else:  # lists
             p.add_argument(f"--{f.name}", type=float, nargs="+", default=None)
-    args = p.parse_args()
-    cfg = R1Config(**{f.name: getattr(args, f.name) for f in dataclasses.fields(R1Config) if getattr(args, f.name) is not None})
+    return p
+
+
+def config_from_args(args):
+    """R1Config with the flags that were given; the others keep their defaults."""
+    return R1Config(**{f.name: getattr(args, f.name) for f in dataclasses.fields(R1Config) if getattr(args, f.name) is not None})
+
+
+def main():
+    args = build_parser().parse_args()
+    cfg = config_from_args(args)
     print("CONFIG", dataclasses.asdict(cfg), flush=True)
     run_gso(args, cfg)
 

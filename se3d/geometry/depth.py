@@ -4,6 +4,11 @@ Monocular depth (MoGe-2) + alignment helpers.
     md = MoGeDepth()                       # Ruicheng/moge-2-vitl-normal
     d, m = md(img01 [3,H,W], fov_x_deg)    # depth along z (metric-ish), valid mask
     s, t = align_scale_shift(d, d_ref, mask)   # LSQ: s*d + t ~= d_ref on mask
+    d_new = fuse_depth(d_mono, d_ref, known, region)   # seam-matched depth for new pixels
+
+Usage (library): `from se3d.geometry.depth import MoGeDepth, align_scale_shift, fuse_depth`.
+MoGeDepth needs the `moge` package and downloads its weights on first use; the
+alignment helpers are plain torch. Depth maps are [H, W] with 0 = unknown.
 """
 import functools
 
@@ -11,6 +16,8 @@ import torch
 
 
 class MoGeDepth:
+    """MoGe-2 monocular depth. Call with img01 [3,H,W] in [0,1] -> (depth [H,W], valid [H,W] bool)."""
+
     def __init__(self, name="Ruicheng/moge-2-vitl-normal", device="cuda"):
         from moge.model.v2 import MoGeModel
 
@@ -26,6 +33,7 @@ class MoGeDepth:
 
 
 def fov_x_from_K(K, width):
+    """Horizontal FOV in degrees from K[0][0] and the image width."""
     import math
 
     return math.degrees(2 * math.atan(width / (2 * float(K[0][0]))))
@@ -48,6 +56,7 @@ def align_scale_shift(pred, ref, mask, robust_iters=2):
 
 
 def align_scale(pred, ref, mask):
+    """Scale-only alignment: median of ref / pred on valid mask pixels (1.0 if < 10 pixels)."""
     m = mask & (pred > 0) & (ref > 0)
     if m.sum() < 10:
         return 1.0

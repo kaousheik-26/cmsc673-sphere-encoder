@@ -1,8 +1,17 @@
-"""Which single-image rule recovers the depth scale relative to a known orbit
-(camera looks at the object centre from distance r)? For each GSO object's source
-view (dev_orbit az 0): MoGe-2 depth d (scale-ambiguous), GT scale s* = LSQ
+"""
+Which single-image rule recovers the depth scale relative to a known orbit
+(camera looks at the object centre from distance R = 1.5)? For each GSO object's
+source view (dev_orbit az 0): MoGe-2 depth d (scale-ambiguous), GT scale s* = LSQ
 scale-only fit to GT depth on the mask. Candidate rules give s; report
-|log(s / s*)| per rule (mean, median, max over objects)."""
+|log(s / s*)| per rule (mean, median, max over objects).
+Needs a CUDA GPU and the MoGe-2 weights.
+
+Usage:
+    python -m se3d.probes.scale_check
+
+Output: per-object and per-rule errors on stdout (no files).
+"""
+import argparse
 import math
 import os
 
@@ -17,6 +26,12 @@ R = 1.5
 
 
 def rules(d, m, K, w2c):
+    """Candidate depth scales s (multiply d by s) for one view.
+
+    d: predicted depth [H,W] (any scale); m: object mask [H,W] bool; K 3x3; w2c 4x4.
+    Returns {rule name: s}: depth quantile / mean rules, centre-depth rules, unit-box
+    rules and geometric means of two rules.
+    """
     v = d[m]
     out = {f"q{q}": R / torch.quantile(v, q / 100).item() for q in (50, 75, 90, 95)}
     out["mean"] = R / v.mean().item()
@@ -45,6 +60,7 @@ def rules(d, m, K, w2c):
 
 
 def main():
+    argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter).parse_args()
     md = MoGeDepth()
     res = {}
     for obj in sorted(os.listdir(f"{DATA}/dev_orbit")):

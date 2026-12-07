@@ -5,6 +5,9 @@ context as training); frozen SE2 decoder; compared with the true views and with 
 Picks the --show best of --candidates unseen objects (largest gain over copy).
 Outputs <out>/<name>.png (rows: true / ours, ring order -120..180 deg then low/close views),
 <out>/<name>.mp4 (input | true | ours, ring order), <out>/summary.json.
+
+Usage (needs a CUDA GPU, the SE2 checkpoint and a trained r2_delta_scale model):
+    python -m se3d.routes.r2_delta_vis --model_dir <r2_delta_scale out> --part <part*.pt> --out <dir>
 """
 import argparse
 import json
@@ -22,10 +25,20 @@ from se3d.geometry.cameras import normalise_cameras
 from se3d.routes.r2_move_net import build_move_net
 from se3d.se2.wrapper import SE2
 
+# G-Objaverse view index -> azimuth step from view 0 (deg)
 DEG = {1: 15, 2: 30, 3: 45, 4: 60, 6: 90, 8: 120, 12: 180, 23: -15, 22: -30, 21: -45, 20: -60, 18: -90, 16: -120}
 
 
-def main():
+def ring_order(targets):
+    """Display order: ring views sorted by azimuth with the source (0) before the first
+    positive turn, then the views without a known azimuth, in the given order."""
+    ring = sorted([t for t in targets if t in DEG], key=lambda t: DEG[t])
+    extra = [t for t in targets if t not in DEG]
+    return ring[:ring.index(next(t for t in ring if DEG[t] > 0))] + [0] + [t for t in ring if DEG[t] > 0] + extra
+
+
+def build_parser():
+    """Command-line flags of main()."""
     p = argparse.ArgumentParser()
     p.add_argument("--model_dir", required=True)
     p.add_argument("--weights", default=None, help="state dict (default <model_dir>/model_best.pt)")
@@ -34,7 +47,11 @@ def main():
     p.add_argument("--candidates", type=int, default=12)
     p.add_argument("--show", type=int, default=3)
     p.add_argument("--out", required=True)
-    args = p.parse_args()
+    return p
+
+
+def main():
+    args = build_parser().parse_args()
     os.makedirs(args.out, exist_ok=True)
     cfg = json.load(open(osp.join(args.model_dir, "config.json")))["args"]
     net = build_move_net(cfg).cuda().eval()
@@ -58,9 +75,7 @@ def main():
             lo, lc = lpips(ours, x[1:]).flatten(), lpips(copy, x[1:]).flatten()
         res.append({"obj": o, "ours": lo.mean().item(), "copy": lc.mean().item(), "x": x.cpu(), "y": ours.cpu()})
     res.sort(key=lambda r: r["ours"] - r["copy"])
-    ring = sorted([t for t in args.targets if t in DEG], key=lambda t: DEG[t])
-    extra = [t for t in args.targets if t not in DEG]
-    order = ring[:ring.index(next(t for t in ring if DEG[t] > 0))] + [0] + [t for t in ring if DEG[t] > 0] + extra
+    order = ring_order(args.targets)
     summ = []
     for r in res[:args.show]:
         name = osp.basename(r["obj"])

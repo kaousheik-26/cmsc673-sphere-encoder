@@ -10,6 +10,13 @@ Split: the same 40 unseen test objects as r2_pattern P7 (seed 0); --overfit_one:
 and test on ONE object first (fit check).
 Reports decode LPIPS vs the true target view per azimuth step: model, identity (copy),
 oracle z*, ceiling z_gt.
+
+Usage (needs a CUDA GPU, the SE2 checkpoint and the r2_pattern latents.pt cache):
+    python -m se3d.routes.r2_delta_model --out <dir> [--cache latents.pt] [--target zstar|zgt]
+        [--steps 4000] [--overfit_one]
+
+Outputs (in --out): model_best.pt (state dict), best.json (best test metrics + baselines),
+history.json (validation curve).
 """
 import argparse
 import json
@@ -18,15 +25,26 @@ import os.path as osp
 
 import numpy as np
 import torch
-import torch.nn.functional as F
 
 from se3d.eval.metrics import _lpips_net, lpips
 from se3d.geometry.cameras import normalise_cameras
+from se3d.routes.r2_delta_scale import latent_move_loss
 from se3d.routes.r2_move_net import LatentMoveNet
 from se3d.se2.wrapper import SE2
 
 
-def main():
+def split_objects(O, n_test, overfit_one=False):
+    """Seeded (0) random split of O objects -> (test, train) index lists; overfit_one: one train object for both."""
+    g = torch.Generator().manual_seed(0)
+    perm = torch.randperm(O, generator=g).tolist()
+    te, tr = perm[:n_test], perm[n_test:]
+    if overfit_one:
+        te = tr = [tr[0]]
+    return te, tr
+
+
+def build_parser():
+    """Command-line flags of main()."""
     p = argparse.ArgumentParser()
     p.add_argument("--cache", default="/fs/nexus-scratch/vinayakg/se3d/results/r2_pattern200/latents.pt")
     p.add_argument("--target", choices=["zstar", "zgt"], default="zstar")
@@ -38,7 +56,11 @@ def main():
     p.add_argument("--overfit_one", action="store_true")
     p.add_argument("--val_every", type=int, default=250)
     p.add_argument("--out", required=True)
-    args = p.parse_args()
+    return p
+
+
+def main():
+    args = build_parser().parse_args()
     os.makedirs(args.out, exist_ok=True)
     c = torch.load(args.cache)
     O, deltas = len(c["objs"]), c["deltas"]
@@ -51,11 +73,7 @@ def main():
     xt = c["x_tgt"].cuda()  # [O,Dn,3,H,W] half
     W, K = c["w2c"].numpy(), c["K"].float().cuda()  # [O,1+Dn,4,4], [O,1+Dn,3,3]
     rel = torch.tensor(np.stack([normalise_cameras(W[o], 0, mode="src_dist")[0] for o in range(O)]), dtype=torch.float32).cuda()
-    g = torch.Generator().manual_seed(0)
-    perm = torch.randperm(O, generator=g).tolist()
-    te, tr = perm[:args.n_test], perm[args.n_test:]
-    if args.overfit_one:
-        te = tr = [tr[0]]
+    te, tr = split_objects(O, args.n_test, args.overfit_one)
     net = LatentMoveNet().cuda()
     opt = torch.optim.AdamW(net.parameters(), lr=args.lr, weight_decay=0.05, betas=(0.9, 0.95))
     sched = torch.optim.lr_scheduler.OneCycleLR(opt, max_lr=args.lr, total_steps=args.steps, pct_start=0.05)
@@ -94,7 +112,7 @@ def main():
         pr = pr.float()
         y = tgt[torch.tensor(idx, device="cuda")]
         ps = se2.spherify(pr.flatten(0, 1))
-        loss = F.smooth_l1_loss(ps, y.flatten(0, 1), beta=0.1) + (1 - F.cosine_similarity(ps, y.flatten(0, 1), dim=-1).mean())
+        loss = latent_move_loss(ps, y.flatten(0, 1))
         if lp is not None:
             sub = torch.randperm(ps.shape[0], device="cuda")[:8]  # decode a subset (memory)
             xh = se2.decode(ps[sub], None, 0.0) * 0.5 + 0.5

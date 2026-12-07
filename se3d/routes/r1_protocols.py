@@ -1,5 +1,5 @@
 """
-R1 on the evaluation protocols.
+Route 1 (warp-and-fill, se3d/routes/r1_warp_fill.py) on the evaluation protocols.
 
 gso30 : SyncDreamer GSO30 (Liu et al.): input = their 000.png (az 0, elev 30),
         15 targets at 22.5 deg steps (alternating sides, autoregressive), their
@@ -9,8 +9,14 @@ gso30 : SyncDreamer GSO30 (Liu et al.): input = their 000.png (az 0, elev 30),
 co3d  : real CO3D teddybear dev frames (se3d/data/prep_co3d_dev.py): source +
         5 real target frames with per-frame intrinsics; MoGe-2 depth scaled to the
         CO3D world by LSQ against CO3D's MVS depth on the source.
-sv3d21: our GSO-300 orbits (SEVA split ids), P=1: input = SEVA's train id.
-Output: <out>/metrics.json (+ per-object grids).
+
+Usage (needs a CUDA GPU, the SE2 checkpoint, MoGe-2 and the protocol data under DATA):
+    python -m se3d.routes.r1_protocols --protocol gso30 --out <dir> [--objects alarm ...]
+    python -m se3d.routes.r1_protocols --protocol co3d  --out <dir>
+    Every R1Config field is also a flag (see r1_warp_fill.py).
+
+Outputs (in --out): metrics.json (protocol, config, mean summary, per object) and one
+<object>.png grid per object (top row GT, bottom row ours).
 """
 import argparse
 import dataclasses
@@ -34,6 +40,7 @@ DATA = "/fs/nexus-scratch/vinayakg/se3d/data"
 
 
 def _rgba(path):
+    """RGBA png -> (rgb on white [H,W,3], alpha [H,W]) CUDA tensors in [0, 1]."""
     a = np.array(Image.open(path)).astype(np.float32) / 255.0
     rgb = a[..., :3] * a[..., 3:] + (1 - a[..., 3:])
     return torch.tensor(rgb, device="cuda"), torch.tensor(a[..., 3], device="cuda")
@@ -49,7 +56,31 @@ def alt_order(n):
     return out
 
 
+def orbit_radius_from_axes(w2c):
+    """Orbit radius of the first camera around the point all camera axes look at.
+
+    w2c [N,4,4]. The centre is the least-squares intersection of the optical axes."""
+    W = w2c.cpu().double()
+    cs = torch.stack([-w[:3, :3].T @ w[:3, 3] for w in W])
+    ds = torch.stack([w[2, :3] for w in W])
+    A = torch.zeros(3, 3, dtype=torch.float64)
+    b = torch.zeros(3, dtype=torch.float64)
+    for c_, d_ in zip(cs, ds):
+        Pm = torch.eye(3, dtype=torch.float64) - torch.outer(d_, d_)
+        A += Pm
+        b += Pm @ c_
+    centre = torch.linalg.solve(A, b)
+    return float((cs[0] - centre).norm())
+
+
+def summarize(per):
+    """Mean over objects of every float metric of the first object's record."""
+    keys = [k for k, v in next(iter(per.values())).items() if isinstance(v, float)]
+    return {k: float(np.mean([per[o][k] for o in per])) for k in keys}
+
+
 def run_gso30(r1, objects, out):
+    """SyncDreamer GSO30 protocol: 15 novel views per object from view 0; returns per-object metrics."""
     cams = np.load(f"{DATA}/syncdreamer_meta/camera-16.npz")
     K = torch.tensor(syncdreamer_K(256), dtype=torch.float32, device="cuda")
     W2C = []
@@ -81,6 +112,7 @@ def run_gso30(r1, objects, out):
 
 
 def run_co3d(r1, seqs, out):
+    """CO3D dev protocol: all other frames of each sequence from frame 0; returns per-sequence metrics."""
     per = {}
     for seq in seqs:
         v = load_views(f"{DATA}/co3d_dev/{seq}")
@@ -94,17 +126,7 @@ def run_co3d(r1, seqs, out):
         if (d_ref > 0).sum() > 100:
             scale_fn = lambda d, m: align_scale(d, d_ref, m & (d_ref > 0))
         else:
-            W = v["w2c"].cpu().double()
-            cs = torch.stack([-w[:3, :3].T @ w[:3, 3] for w in W])
-            ds = torch.stack([w[2, :3] for w in W])
-            A = torch.zeros(3, 3, dtype=torch.float64)
-            b = torch.zeros(3, dtype=torch.float64)
-            for c_, d_ in zip(cs, ds):
-                Pm = torch.eye(3, dtype=torch.float64) - torch.outer(d_, d_)
-                A += Pm
-                b += Pm @ c_
-            centre = torch.linalg.solve(A, b)
-            R_orbit = float((cs[0] - centre).norm())
+            R_orbit = orbit_radius_from_axes(v["w2c"])
             scale_fn = lambda d, m: R_orbit / torch.quantile(d[m], 0.90).item()
             print(f"{seq}: no MVS depth on source; orbit radius from camera axes = {R_orbit:.3f}", flush=True)
         t0 = time.time()
@@ -124,7 +146,8 @@ def run_co3d(r1, seqs, out):
     return per
 
 
-def main():
+def build_parser():
+    """Command-line flags: protocol options plus one flag per R1Config field (default None = config default)."""
     p = argparse.ArgumentParser()
     p.add_argument("--protocol", choices=["gso30", "co3d"], required=True)
     p.add_argument("--objects", nargs="*", default=None)
@@ -136,7 +159,11 @@ def main():
             p.add_argument(f"--{f.name}", type=lambda s: s.lower() in ("1", "true", "yes"), default=None)
         else:
             p.add_argument(f"--{f.name}", type=float, nargs="+", default=None)
-    args = p.parse_args()
+    return p
+
+
+def main():
+    args = build_parser().parse_args()
     cfg = R1Config(**{f.name: getattr(args, f.name) for f in dataclasses.fields(R1Config) if getattr(args, f.name) is not None})
     os.makedirs(args.out, exist_ok=True)
     r1 = R1(cfg)
@@ -146,8 +173,7 @@ def main():
     else:
         objs = args.objects or sorted(os.listdir(f"{DATA}/co3d_dev"))
         per = run_co3d(r1, objs, args.out)
-    keys = [k for k, v in next(iter(per.values())).items() if isinstance(v, float)]
-    summ = {k: float(np.mean([per[o][k] for o in per])) for k in keys}
+    summ = summarize(per)
     json.dump({"protocol": args.protocol, "config": dataclasses.asdict(cfg), "summary": summ, "per_object": per},
               open(osp.join(args.out, "metrics.json"), "w"), indent=1)
     print("SUMMARY", json.dumps({k: round(v, 4) for k, v in summ.items()}))

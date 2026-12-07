@@ -1,5 +1,5 @@
 """
-R2-A4: is a fixed camera change linear (or low-rank) in SE2 latent space?
+Route 2, analysis A4: is a fixed camera change linear (or low-rank) in SE2 latent space?
 
 Input: r2_latent_search runs on the GSO-300 orbits (protocol sv3d21, init z0)
 at d = +1 step (17.14 deg) and +2 steps (34.29 deg). For each object:
@@ -14,6 +14,11 @@ Deltas live in the tangent space of z0: v = log_{z0}(z*) (and v_gt = log_{z0}(z_
   the ceiling D(F(E(x_tgt))).
 - composition: (+1 map)^2 vs the +2 map vs GT at +2.
 Targets: v (from z*) and v_gt (from E(x_tgt)) are both reported.
+
+Usage (needs a CUDA GPU, the SE2 checkpoint and two finished r2_latent_search runs):
+    python -m se3d.routes.r2_linear --run1 <+1 step run> --run2 <+2 step run> --out <dir>
+
+Output: <out>/a4_linear.json (all statistics and decode scores), and a printed table.
 """
 import argparse
 import json
@@ -33,28 +38,54 @@ STEP = 360.0 / 21
 
 
 def kernel_ridge(Xtr, Ytr, Xte, lam):
+    """Linear-kernel ridge regression in dual form; lam is relative to the mean kernel diagonal.
+
+    Xtr [n,d], Ytr [n,k], Xte [m,d] -> predictions [m,k]."""
     K = Xtr @ Xtr.T
     A = torch.linalg.solve(K + lam * K.diagonal().mean() * torch.eye(K.shape[0], device=K.device, dtype=K.dtype), Ytr)
     return (Xte @ Xtr.T) @ A
 
 
-def main():
+def split_test(objs, test_frac):
+    """Seeded (0) random held-out set: max(5, test_frac * len(objs)) object names."""
+    rng = np.random.default_rng(0)
+    perm = rng.permutation(len(objs))
+    n_te = max(5, int(len(objs) * test_frac))
+    return set(objs[i] for i in perm[:n_te])
+
+
+def tangent_stats(V, radius):
+    """Statistics of tangent deltas V [n,T,C] on the sphere of the given radius: PCA explained
+    variance (top 1/5/10), share of |v|^2 in the token-mean part, mean delta angle (deg)."""
+    Vf = V.flatten(1)
+    Vc = Vf - Vf.mean(0, keepdim=True)
+    S = torch.linalg.svdvals(Vc.double())
+    ev = (S ** 2) / (S ** 2).sum()
+    tm = V.mean(1, keepdim=True).expand_as(V)
+    return {"pca_top1": float(ev[0]), "pca_top5": float(ev[:5].sum()), "pca_top10": float(ev[:10].sum()),
+            "frac_token_mean": float((tm.flatten(1).norm(dim=1) ** 2 / Vf.norm(dim=1) ** 2).mean()),
+            "mean_delta_angle_deg": float(torch.rad2deg(Vf.norm(dim=1) / radius).mean())}
+
+
+def build_parser():
+    """Command-line flags of main()."""
     p = argparse.ArgumentParser()
     p.add_argument("--run1", required=True, help="R2 run dir at +1 step")
     p.add_argument("--run2", required=True, help="R2 run dir at +2 steps")
     p.add_argument("--lams", type=float, nargs="+", default=[1e-3, 1e-2, 1e-1, 1.0])
     p.add_argument("--test_frac", type=float, default=0.2)
     p.add_argument("--out", required=True)
-    args = p.parse_args()
+    return p
+
+
+def main():
+    args = build_parser().parse_args()
     os.makedirs(args.out, exist_ok=True)
     se2 = SE2("large-fdlite-256")
     D1 = [r for r in json.load(open(osp.join(args.run1, "results.json")))["results"] if r["init"] == "z0" and r["mu"] == 0]
     D2 = {r["obj"]: r for r in json.load(open(osp.join(args.run2, "results.json")))["results"] if r["init"] == "z0" and r["mu"] == 0}
     objs = sorted(set(r["obj"] for r in D1) & set(D2))
-    rng = np.random.default_rng(0)
-    perm = rng.permutation(len(objs))
-    n_te = max(5, int(len(objs) * args.test_frac))
-    te = set(objs[i] for i in perm[:n_te])
+    te = split_test(objs, args.test_frac)
 
     def load(run, r):
         return torch.load(osp.join(run, "zstar", f"{r['obj']}_d{int(r['delta'])}_z0_mu0.pt")).float().cuda()
@@ -76,19 +107,7 @@ def main():
 
     for tgt_name, Zt in [("zstar", Zs1), ("zgt", Zg1)]:
         V = log_map(Z0, Zt)  # tangent deltas [n, 256, 384]
-        n = V.shape[0]
-        Vf = V.flatten(1)
-        # PCA
-        Vc = Vf - Vf.mean(0, keepdim=True)
-        S = torch.linalg.svdvals(Vc.double())
-        ev = (S ** 2) / (S ** 2).sum()
-        res[f"{tgt_name}_pca_top1"] = float(ev[0])
-        res[f"{tgt_name}_pca_top5"] = float(ev[:5].sum())
-        res[f"{tgt_name}_pca_top10"] = float(ev[:10].sum())
-        # token-mean component
-        tm = V.mean(1, keepdim=True).expand_as(V)
-        res[f"{tgt_name}_frac_token_mean"] = float((tm.flatten(1).norm(dim=1) ** 2 / Vf.norm(dim=1) ** 2).mean())
-        res[f"{tgt_name}_mean_delta_angle_deg"] = float(torch.rad2deg(Vf.norm(dim=1) / se2.radius).mean())
+        res.update({f"{tgt_name}_{k}": v for k, v in tangent_stats(V, se2.radius).items()})
 
         # ridge map z0 -> v, tested on held-out objects
         tr_i, te_i = (~is_te).nonzero().flatten(), is_te.nonzero().flatten()

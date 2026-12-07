@@ -3,6 +3,11 @@ Side-by-side videos (true | ours ...) and a Gaussian-splat fit on GENERATED view
 - visual_hull_points: GS init from generated views only (no GT): grid points inside
   the object's silhouette (non-white) in at least `frac` of the views that see them.
 - write_panels: one mp4, each frame = labelled panels side by side.
+
+Usage (library):
+    from se3d.eval.gs_video import visual_hull_points, write_panels
+    xyz, rgb = visual_hull_points(images, w2cs, K)          # GS init points
+    write_panels("out.mp4", [("true", gt), ("ours", pred)])  # writes out.mp4
 """
 import numpy as np
 import torch

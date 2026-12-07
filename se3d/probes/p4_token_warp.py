@@ -8,6 +8,12 @@ latent). Target background tokens -> mean source background token. Disoccluded
 object tokens -> the token of F(e) (shared noise). Re-spherify, decode at
 a in {0, 30, 60} with the same e. Baselines: source decoded as-is, pixel-warp
 (+hygiene, pre-fill) -> E -> D at a=0, and the ceiling D(F(E(x_tgt))).
+Needs a CUDA GPU and the SE2 weights.
+
+Usage:
+    python -m se3d.probes.p4_token_warp [--objects hat bell] [--model large-fdlite-256] [--out DIR]
+
+Output: <out>/metrics.json (per-azimuth means + per-row metrics), <out>/token_warp_grid.png.
 """
 import argparse
 import json
@@ -30,7 +36,13 @@ TARGETS = [15, 30, 45, 60, 90]
 
 @torch.no_grad()
 def token_source_index(v, j, rel_tol=0.03):
-    """for each target token: source token index, or -1 (bg) / -2 (disoccluded)."""
+    """Map every token of target view j to a source (view 0) token via GT depth.
+
+    v: views dict from load_views (on CUDA). A target token centre on the object is
+    unprojected with the target depth, projected into the source, and accepted when the
+    source depth there agrees within rel_tol (relative).
+    Returns [G*G] long: source token index, -1 (background) or -2 (disoccluded).
+    """
     c = torch.arange(G, device="cuda") * P + P // 2
     yy, xx = torch.meshgrid(c, c, indexing="ij")
     yy, xx = yy.flatten(), xx.flatten()
@@ -56,7 +68,7 @@ def token_source_index(v, j, rel_tol=0.03):
 
 
 def main():
-    p = argparse.ArgumentParser()
+    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--model", default="large-fdlite-256")
     p.add_argument("--objects", nargs="*", default=DEV_GSO)
     p.add_argument("--seed", type=int, default=0)

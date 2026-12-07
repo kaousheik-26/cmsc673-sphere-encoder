@@ -6,10 +6,17 @@ Protocols (all at 256 px, SyncDreamer intrinsics f=280, radius 1.5, Z-up world):
   ring32    : elev 30, az = k * 11.25 (even = sd16 train views, odd = interleaved holdout)
   dev_orbit : elev 30, az in {0, +-5, +-15, +-30, +-45, +-60, +-75, +-90}
   ext8      : extrapolated holdout, elev in {0, 60}, az = k * 90 (+ 45 offset at 60)
+  sv3d21    : SV3D/SEVA GSO-300 orbit, 21 views, elev 10, FOV 33.8, radius 2.0 (--gso300 only)
 Output: <out>/<protocol>/<obj>/{NNN.png (RGBA, white-composited RGB), NNN_depth.npy}, cameras.json
 
 --axis_check renders sd16 with several OBJ->world axis candidates and reports mask
-IoU against SyncDreamer's own renders, to validate camera + axis conventions.
+IoU against SyncDreamer's own renders, to validate camera + axis conventions
+(writes <out>/axis_check.json). Needs a CUDA GPU (nvdiffrast).
+
+Usage:
+    python -m se3d.data.render_gso [--objects hat bell] [--protocols sd16 ring32 dev_orbit ext8]
+    python -m se3d.data.render_gso --axis_check
+    python -m se3d.data.render_gso --gso300
 """
 import argparse
 import json
@@ -41,6 +48,7 @@ AXES = {
 
 
 def protocol_cams(name):
+    """Camera list of a protocol: [(azimuth_deg, elevation_deg, w2c 4x4), ...]. sd16 reads SD_CAMS."""
     if name == "sd16":
         c = np.load(SD_CAMS)
         out = []
@@ -63,6 +71,7 @@ def protocol_cams(name):
 
 
 def render_object(rend, mesh, cams, out_dir, K, size):
+    """Render `mesh` from every (az, el, w2c) in `cams` into out_dir/{NNN.png, NNN_depth.npy, cameras.json}."""
     os.makedirs(out_dir, exist_ok=True)
     meta = {"K": K.tolist(), "width": size, "height": size, "convention": "opencv_w2c_zup_world",
             "frames": []}
@@ -77,6 +86,7 @@ def render_object(rend, mesh, cams, out_dir, K, size):
 
 
 def iou_vs_syncdreamer(rend, mesh, obj, K):
+    """(mean, min) mask IoU of our sd16 renders of `mesh` vs SyncDreamer's renders of `obj`."""
     ious = []
     for i, (_, _, w2c) in enumerate(protocol_cams("sd16")):
         a = rend.render(mesh, K, w2c, 256, 256)["alpha"].cpu().numpy() > 0.5
@@ -86,7 +96,7 @@ def iou_vs_syncdreamer(rend, mesh, obj, K):
 
 
 def main():
-    p = argparse.ArgumentParser()
+    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--objects", nargs="*", default=None, help="default: all GSO30")
     p.add_argument("--protocols", nargs="+", default=["sd16", "ring32", "dev_orbit", "ext8"])
     p.add_argument("--out", default=f"{DATA}/gso_renders")

@@ -2,6 +2,9 @@
 Real-photo part of the dev set: CO3Dv2 teddybear single-sequence frames
 (CC BY-NC 4.0, research use only).
 
+Usage:
+    python -m se3d.data.prep_co3d_dev [--targets 15 30 45 60 90] [--out DIR]
+
 Per sequence: the source frame (default: first frame with a well-centred mask)
 and the frames whose relative camera rotation is closest to {15,30,45,60,90}
 deg on ONE side of the trajectory. Each frame: square crop around the object
@@ -9,7 +12,8 @@ mask (1.3x bbox), resize to 256, composite on white with the mask; depth from
 CO3D's MVS depth (float16-in-uint16 PNG) cropped/resized (nearest); cameras
 converted from PyTorch3D NDC to OpenCV w2c + pixel K.
 Output: <out>/<seq>/{NNN.png RGBA, NNN_depth.npy, cameras.json} (same layout as
-the GSO render folders; "azimuth" = signed relative rotation angle in deg).
+the GSO render folders; "azimuth" = relative rotation angle to the source in deg,
+unsigned; the chosen frames all lie on one side of the trajectory).
 """
 import argparse
 import gzip
@@ -26,6 +30,7 @@ FLIP = np.diag([-1.0, -1.0, 1.0])  # PyTorch3D camera (x left, y up) -> OpenCV (
 
 
 def opencv_camera(vp, H, W):
+    """CO3D viewpoint dict (PyTorch3D NDC) for an HxW image -> (K 3x3 pixels, w2c 4x4 OpenCV)."""
     R = np.array(vp["R"], dtype=np.float64)  # X_cam = X_world @ R + T
     T = np.array(vp["T"], dtype=np.float64)
     w2c = np.eye(4)
@@ -48,6 +53,7 @@ def opencv_camera(vp, H, W):
 
 
 def load_depth(path, scale):
+    """CO3D depth PNG (float16 bits stored as uint16) -> float32 [H,W] * scale; non-finite -> 0."""
     raw = np.array(Image.open(path))
     d = raw.astype(np.uint16).view(np.float16).astype(np.float32) * scale
     d[~np.isfinite(d)] = 0
@@ -55,11 +61,17 @@ def load_depth(path, scale):
 
 
 def rot_angle(w2c_a, w2c_b):
+    """Relative rotation angle between two w2c cameras, in degrees [0, 180]."""
     Rr = w2c_b[:3, :3] @ w2c_a[:3, :3].T
     return np.degrees(np.arccos(np.clip((np.trace(Rr) - 1) / 2, -1, 1)))
 
 
 def crop_frame(fr, size=256, margin=1.3):
+    """Load one CO3D frame annotation from ROOT and crop a square around its object mask.
+
+    Returns (rgb [S,S,3] on white, mask [S,S], depth [S,S] (0 off the object), K of the crop,
+    w2c, mask area fraction), or None when the mask has fewer than 500 pixels.
+    """
     H, W = fr["image"]["size"]
     img = np.array(Image.open(osp.join(ROOT, fr["image"]["path"])).convert("RGB")).astype(np.float32) / 255.0
     mask = np.array(Image.open(osp.join(ROOT, fr["mask"]["path"]))).astype(np.float32) / 255.0
@@ -91,8 +103,35 @@ def crop_frame(fr, size=256, margin=1.3):
     return rgb, m_r, d_r * (m_r > 0.5), Kc, w2c, (ys.size / (H * W))
 
 
+def filter_by_mask_mass(frames):
+    """Drop frames whose mask mass is below 25 % of the median non-zero mass."""
+    mass = np.array([f["mask"].get("mass", 0) or 0 for f in frames], dtype=np.float64)
+    return [f for f, m in zip(frames, mass) if m > 0.25 * np.median(mass[mass > 0])]
+
+
+def choose_views(angs, targets, usable):
+    """Pick one frame per target angle.
+
+    angs: relative rotation (deg) of every frame to the source (frame 0).
+    usable(i) -> bool: whether frame i can be cropped.
+    Candidates lie within 5 deg of the target; frames from the first half of the
+    sequence come first (one-sided sweep), then the closest angle, then the lowest index.
+    Returns frame indices, starting with the source 0.
+    """
+    chosen = [0]
+    for t in targets:
+        half = len(angs) // 2  # one-sided sweep: prefer the first half of the orbit
+        cand = sorted([i for i, a in enumerate(angs) if abs(a - t) <= 5 and i not in chosen],
+                      key=lambda i: (i >= half, abs(angs[i] - t), i))
+        for i in cand:
+            if usable(i):
+                chosen.append(i)
+                break
+    return chosen
+
+
 def main():
-    p = argparse.ArgumentParser()
+    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--targets", type=float, nargs="+", default=[15, 30, 45, 60, 90])
     p.add_argument("--out", default=OUT)
     args = p.parse_args()
@@ -100,8 +139,7 @@ def main():
     seqs = sorted(set(f["sequence_name"] for f in fa))
     for seq in seqs:
         frames = sorted([f for f in fa if f["sequence_name"] == seq], key=lambda f: f["frame_number"])
-        mass = np.array([f["mask"].get("mass", 0) or 0 for f in frames], dtype=np.float64)
-        frames = [f for f, m in zip(frames, mass) if m > 0.25 * np.median(mass[mass > 0])]
+        frames = filter_by_mask_mass(frames)
         # source must have a usable object mask AND valid MVS depth on the object (for the scale)
         while True:
             c = crop_frame(frames[0])
@@ -111,17 +149,9 @@ def main():
         src = frames[0]
         H, W = src["image"]["size"]
         _, w2c_src = opencv_camera(src["viewpoint"], H, W)
-        # signed angle: sign from the direction of travel along the trajectory (first half)
+        # unsigned angle to the source; choose_views keeps one side by preferring the first half
         angs = [rot_angle(w2c_src, opencv_camera(f["viewpoint"], *f["image"]["size"])[1]) for f in frames]
-        chosen = [0]
-        for t in args.targets:
-            half = len(frames) // 2  # one-sided sweep: prefer the first half of the orbit
-            cand = sorted([i for i, a in enumerate(angs) if abs(a - t) <= 5 and i not in chosen],
-                          key=lambda i: (i >= half, abs(angs[i] - t), i))
-            for i in cand:
-                if crop_frame(frames[i]) is not None:
-                    chosen.append(i)
-                    break
+        chosen = choose_views(angs, args.targets, lambda i: crop_frame(frames[i]) is not None)
         od = osp.join(args.out, seq)
         os.makedirs(od, exist_ok=True)
         meta = {"width": 256, "height": 256, "convention": "opencv_w2c_co3d_world", "frames": [], "license": "CC BY-NC 4.0"}

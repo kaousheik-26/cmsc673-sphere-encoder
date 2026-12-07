@@ -5,6 +5,14 @@ Conventions
 - z: [B, N, D] latent, N = h*w tokens (16x16), D channels (384).
 - "global" sphere: radius sqrt(N*D) over all non-batch dims (the SE2 latent).
 - "local" sphere: each token has radius sqrt(D) (grid_rms_norm).
+- mode="global" works on all non-batch dims, mode="local" on the last dim only.
+
+Usage (library):
+    from se3d.se2 import sphere_ops as so
+    z = so.normalize(torch.randn(2, 256, 384))     # on the global sphere
+    z2 = so.normalize(torch.randn(2, 256, 384))
+    ang = so.angle_deg(z, z2)                       # [2] degrees
+    zt = so.slerp(z, z2, 0.5)                       # half way along the great circle
 """
 
 import math
@@ -14,20 +22,24 @@ import torch.nn.functional as F
 
 
 def _dims(z, mode):
+    """Dims that form one sphere point: all non-batch dims (global) or the last dim (local)."""
     return tuple(range(1, z.ndim)) if mode == "global" else (z.ndim - 1,)
 
 
 def radius(z, mode="global"):
+    """Sphere radius sqrt(number of elements in one sphere point) for z."""
     return math.sqrt(math.prod(z.shape[d] for d in _dims(z, mode)))
 
 
 def normalize(z, mode="global"):
+    """Project z radially onto its sphere (same shape as z)."""
     dims = _dims(z, mode)
     r = radius(z, mode)
     return z * (r / z.norm(dim=dims, keepdim=True).clamp_min(1e-12))
 
 
 def cos_angle(a, b, mode="global"):
+    """Cosine of the angle between a and b ([B] global, [B, N] local)."""
     dims = _dims(a, mode)
     return (a * b).sum(dims) / (a.norm(dim=dims) * b.norm(dim=dims)).clamp_min(1e-12)
 
@@ -90,6 +102,7 @@ def token_norms(z):
 
 # ------------------------------------------------------------- token grids
 def grid_hw(z):
+    """(h, w) of the square token grid of z [B, N, D]; asserts N is a square."""
     n = z.shape[1]
     h = int(round(math.sqrt(n)))
     assert h * h == n, f"{n} tokens is not a square grid"

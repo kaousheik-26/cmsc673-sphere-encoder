@@ -1,5 +1,12 @@
-"""Small-sample KID (unbiased MMD^2, cubic polynomial kernel) on Inception-v3
-pool features (torch-fidelity's FID Inception). Images: [B,3,H,W] in [0,1]."""
+"""
+Small-sample KID (unbiased MMD^2, cubic polynomial kernel) on Inception-v3
+pool features (torch-fidelity's FID Inception). Images: [B,3,H,W] in [0,1].
+
+Usage (library):
+    from se3d.eval.kid import inception_features, kid
+    score = kid(inception_features(gen01), inception_features(ref01))
+inception_features needs torch-fidelity and its Inception weights; kid is plain torch.
+"""
 import functools
 
 import torch
@@ -7,6 +14,7 @@ import torch
 
 @functools.lru_cache(maxsize=1)
 def _inception(device):
+    """Cached torch-fidelity Inception-v3 feature extractor (2048-d pool features)."""
     from torch_fidelity.feature_extractor_inceptionv3 import FeatureExtractorInceptionV3
 
     return FeatureExtractorInceptionV3("inception-v3-compat", ["2048"]).to(device).eval()
@@ -14,6 +22,7 @@ def _inception(device):
 
 @torch.no_grad()
 def inception_features(x01, batch=50):
+    """Images [B,3,H,W] in [0,1] -> pool features [B, 2048] (float64), via uint8 like FID tools."""
     net = _inception(str(x01.device))
     feats = []
     for i in range(0, x01.shape[0], batch):

@@ -1,8 +1,11 @@
 """
 Fast object-level 3D Gaussian Splatting fit with gsplat (Phase-0 / R1 / eval harness).
 
-    gs = fit_gs(images, w2cs, K, init_xyz, init_rgb, iters=2000, ...)
-    out = render_gs(gs, w2c, K, H, W)   # {"rgb": [H,W,3], "alpha": [H,W], "depth": [H,W]}
+Usage (library; fit_gs and render_gs need CUDA and gsplat):
+    from se3d.gs.fit_gsplat import fit_gs, render_gs, points_from_views
+    xyz, rgb = points_from_views(images, depths, masks, w2cs, K, stride=2)
+    gs = fit_gs(images, w2cs, K, xyz, rgb, iters=2000, ...)
+    rgb, alpha, depth, info = render_gs(gs, w2c, K, H, W)   # [1,H,W,3], [1,H,W], [1,H,W], gsplat info
 
 images: [N, H, W, 3] in [0,1] composited on a white background; w2cs: [N,4,4]
 OpenCV world-to-camera; K: [3,3]. Optional: masks [N,H,W] (only used for
@@ -19,7 +22,7 @@ from se3d.eval.metrics import ssim as ssim_fn
 
 
 def _knn_scale(xyz, k=4):
-    # mean distance to k-1 nearest neighbours, chunked
+    """Mean distance of each point to its k-1 nearest neighbours, [P] (>= 1e-4); chunked cdist."""
     d_all = []
     for i in range(0, xyz.shape[0], 4096):
         d = torch.cdist(xyz[i:i + 4096], xyz)
@@ -28,10 +31,12 @@ def _knn_scale(xyz, k=4):
 
 
 def _rgb_to_sh0(rgb):
+    """RGB in [0,1] -> degree-0 SH coefficient (inverse of 0.5 + C0 * sh0)."""
     return (rgb - 0.5) / 0.28209479177387814
 
 
 def _axis_angle_to_R(w):
+    """Rodrigues: axis-angle [B,3] -> rotation matrices [B,3,3]."""
     th = w.norm(dim=-1, keepdim=True).clamp_min(1e-8)
     k = w / th
     Kx = torch.zeros(w.shape[0], 3, 3, device=w.device)
@@ -42,16 +47,21 @@ def _axis_angle_to_R(w):
 
 
 class GSModel:
+    """Gaussian parameters (means, scales, quats, opacities, sh0, shN) and the SH degree."""
+
     def __init__(self, params, sh_degree):
         self.params = params
         self.sh_degree = sh_degree
 
     @property
     def n(self):
+        """Number of Gaussians."""
         return self.params["means"].shape[0]
 
 
 def render_gs(gs, w2c, K, height, width, background=1.0, sh_degree=None):
+    """Render one or more cameras (w2c [4,4] or [C,4,4], K [3,3] or [C,3,3]).
+    Returns rgb [C,H,W,3], alpha [C,H,W], expected depth [C,H,W] and the gsplat info dict."""
     from gsplat import rasterization
 
     p = gs.params
@@ -75,6 +85,13 @@ def render_gs(gs, w2c, K, height, width, background=1.0, sh_degree=None):
 def fit_gs(images, w2cs, K, init_xyz, init_rgb, iters=2000, depths=None, depth_weight=0.0,
            lpips_weight=0.0, ssim_weight=0.2, sh_degree=1, pose_opt=False, max_init=100_000,
            seed=0, log_every=0, scene_scale=1.0):
+    """Fit Gaussians to N views (one random view per step, gsplat DefaultStrategy densification).
+
+    Loss: (1 - ssim_weight) * L1 + ssim_weight * (1 - SSIM), plus lpips_weight * LPIPS-VGG and
+    depth_weight * (1 - Pearson correlation) against `depths` [N,H,W] (0 = unknown).
+    pose_opt adds a per-view SE(3) correction (stored as gs.pose_delta [N,6]).
+    Returns a GSModel with .fit_seconds set.
+    """
     from gsplat.strategy import DefaultStrategy
 
     torch.manual_seed(seed)

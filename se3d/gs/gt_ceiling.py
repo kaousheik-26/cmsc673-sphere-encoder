@@ -5,6 +5,12 @@ views (interleaved holdout) and ext8 (extrapolated elevations 0 / 60 deg).
 Target: interleaved held-out PSNR >= 30 dB.
 
 Also reusable: `load_views(dir, idx)` loads a rendered protocol folder.
+
+Usage:
+    python -m se3d.gs.gt_ceiling [--objects OBJ ...] [--iters 2000] [--lpips_weight 0.0] [--out DIR]
+Inputs: DATA/ring32/<obj>/ and DATA/ext8/<obj>/ (cameras.json, RGBA pngs, *_depth.npy).
+Output: <out>/metrics.json with per-object and mean PSNR / SSIM / LPIPS for the
+train, interleaved and extrapolated views. Needs CUDA (gsplat).
 """
 import argparse
 import json
@@ -22,6 +28,8 @@ DATA = "/fs/nexus-scratch/vinayakg/se3d/data/gso_renders"
 
 
 def load_views(folder, idx=None, device="cuda"):
+    """Load views `idx` (all if None) of a protocol folder: rgb [N,H,W,3], alpha [N,H,W],
+    depth [N,H,W] (zeros if the depth file is missing), w2c [N,4,4], K [3,3] and the frame records."""
     meta = json.load(open(osp.join(folder, "cameras.json")))
     frames = meta["frames"] if idx is None else [meta["frames"][i] for i in idx]
     rgb, alpha, depth, w2c = [], [], [], []
@@ -38,6 +46,7 @@ def load_views(folder, idx=None, device="cuda"):
 
 
 def eval_views(gs, views):
+    """Render every view of `views` and score it (masked by alpha). Returns (metrics dict, pred [N,3,H,W])."""
     H, W = views["rgb"].shape[1:3]
     preds = []
     for i in range(views["rgb"].shape[0]):
@@ -49,13 +58,27 @@ def eval_views(gs, views):
     return all_metrics(pred, gt, views["alpha"]), pred
 
 
-def main():
-    p = argparse.ArgumentParser()
+def build_parser():
+    """Command-line options of this script."""
+    p = argparse.ArgumentParser(description="GS fit on ground-truth GSO renders (upper bound).")
     p.add_argument("--objects", nargs="*", default=None)
     p.add_argument("--iters", type=int, default=2000)
     p.add_argument("--lpips_weight", type=float, default=0.0)
     p.add_argument("--out", default="/fs/nexus-scratch/vinayakg/se3d/results/0a_gs_gt_ceiling")
-    args = p.parse_args()
+    return p
+
+
+def mean_over_objects(rows, first_obj):
+    """Per-split mean of every metric (keys taken from `first_obj`) plus the mean fit time."""
+    agg = {}
+    for split in ["train", "interleaved", "extrapolated"]:
+        agg[split] = {k: float(np.mean([rows[o][split][k] for o in rows])) for k in rows[first_obj][split]}
+    agg["fit_s"] = float(np.mean([rows[o]["fit_s"] for o in rows]))
+    return agg
+
+
+def main():
+    args = build_parser().parse_args()
     objs = args.objects or sorted(os.listdir(osp.join(DATA, "ring32")))
     os.makedirs(args.out, exist_ok=True)
     rows = {}
@@ -74,10 +97,7 @@ def main():
         print(obj, json.dumps({k: (round(v["psnr"], 2), round(v["psnr_masked"], 2), round(v["lpips_vgg"], 3))
                                for k, v in rows[obj].items() if isinstance(v, dict)}),
               f"fit {gs.fit_seconds:.1f}s n={gs.n}", flush=True)
-    agg = {}
-    for split in ["train", "interleaved", "extrapolated"]:
-        agg[split] = {k: float(np.mean([rows[o][split][k] for o in rows])) for k in rows[objs[0]][split]}
-    agg["fit_s"] = float(np.mean([rows[o]["fit_s"] for o in rows]))
+    agg = mean_over_objects(rows, objs[0])
     json.dump({"per_object": rows, "mean": agg, "args": vars(args)}, open(osp.join(args.out, "metrics.json"), "w"), indent=1)
     print("MEAN", json.dumps(agg))
     print("GT_CEILING_DONE")

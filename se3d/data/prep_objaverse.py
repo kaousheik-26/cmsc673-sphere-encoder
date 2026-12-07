@@ -13,6 +13,14 @@ Steps
              Nothing at 512 px is stored.
 G-Objaverse camera json: "origin" = camera centre, "x","y","z" = camera axes in
 world (x right, y down, z forward: OpenCV), x_fov/y_fov in radians.
+
+Usage:
+    python -m se3d.data.prep_objaverse licenses
+    python -m se3d.data.prep_objaverse download --start 0 --end 1000 [--views 27-38] [--min_free_gb 50]
+
+Outputs:
+    <META>/objaverse_ccby_order.json  {"order": [gidx...], "license_counts", "kept_licenses"}
+    <out>/<gidx with "/" -> "_">/{NN.png (256 RGBA), cameras.json}
 """
 import argparse
 import concurrent.futures as cf
@@ -41,10 +49,11 @@ _TL = threading.local()
 
 
 class Missing(Exception):
-    pass
+    """The server answered 404: the file does not exist (not retried)."""
 
 
 def fetch(url, tries=4, headers=None):
+    """GET `url` and return the body bytes; retries other errors `tries` times, raises Missing on 404."""
     # one keep-alive session per thread: halves the ~2 s/request latency to the OSS bucket
     if not hasattr(_TL, "s"):
         _TL.s = requests.Session()
@@ -63,7 +72,28 @@ def fetch(url, tries=4, headers=None):
             time.sleep(1 + 2 * t)
 
 
+def ccby_order(idx2uid, lic):
+    """Select the kept-license objects in a fixed shuffled order.
+
+    idx2uid: {gidx: "<shard>/<uid>.glb"}; lic: {uid: license or None}.
+    Returns (order, counts): gidx with a license in KEEP, sorted then shuffled with
+    random.Random(0) (so prefixes form nested subsets), and {license: n_objects}.
+    """
+    keep = []
+    counts = {}
+    for gidx, path in idx2uid.items():
+        uid = osp.splitext(path.split("/")[1])[0]
+        l = lic.get(uid)
+        counts[l] = counts.get(l, 0) + 1
+        if l in KEEP:
+            keep.append(gidx)
+    keep.sort()
+    random.Random(0).shuffle(keep)
+    return keep, counts
+
+
 def licenses():
+    """Step `licenses`: fetch Objaverse license metadata (needs a HF token) and write objaverse_ccby_order.json."""
     idx2uid = json.load(open(osp.join(META, "gobjaverse_280k_index_to_objaverse.json")))
     shards = sorted(set(v.split("/")[0] for v in idx2uid.values()))
     tok = open(osp.expanduser("~/.cache/huggingface/token")).read().strip()
@@ -80,22 +110,14 @@ def licenses():
     with cf.ThreadPoolExecutor(16) as ex:
         for m in ex.map(one, shards):
             lic.update(m)
-    keep = []
-    counts = {}
-    for gidx, path in idx2uid.items():
-        uid = osp.splitext(path.split("/")[1])[0]
-        l = lic.get(uid)
-        counts[l] = counts.get(l, 0) + 1
-        if l in KEEP:
-            keep.append(gidx)
-    keep.sort()
-    random.Random(0).shuffle(keep)
+    keep, counts = ccby_order(idx2uid, lic)
     json.dump({"order": keep, "license_counts": counts, "kept_licenses": sorted(KEEP)},
               open(osp.join(META, "objaverse_ccby_order.json"), "w"))
     print("license counts", counts, "kept", len(keep))
 
 
 def camera(js, size=256):
+    """G-Objaverse camera json -> (w2c 4x4 OpenCV, K 3x3) for a size x size image."""
     R = np.stack([js["x"], js["y"], js["z"]], 0).astype(np.float64)
     c = np.array(js["origin"], dtype=np.float64)
     w2c = np.eye(4)
@@ -108,6 +130,7 @@ def camera(js, size=256):
 
 
 def _one_view(gidx, v, od, size):
+    """Fetch view v of one object, save it downscaled; returns a frame dict, "missing" or None (error)."""
     b = f"{OSS}/{gidx}/campos_512_v4/{v:05d}/{v:05d}"
     try:
         png = fetch(b + ".png")
@@ -127,6 +150,11 @@ VIEW_POOL = cf.ThreadPoolExecutor(96)
 
 
 def download_object(gidx, out, size=256, views=range(40), need=20, min_free_gb=0):
+    """Download the views of one object into <out>/<gidx with "_">.
+
+    Returns "skip" (already complete), "nospace", "ok", or "missing"/"fail" when fewer
+    than `need` views arrived (cameras.json is then not written).
+    """
     od = osp.join(out, gidx.replace("/", "_"))
     if osp.exists(osp.join(od, "cameras.json")):
         return "skip"
@@ -147,8 +175,18 @@ def download_object(gidx, out, size=256, views=range(40), need=20, min_free_gb=0
     return "ok"
 
 
+def parse_views(spec):
+    """--views value -> (views, need). None: all 40 views, 20 required; "a-b": views a..b, all required."""
+    views, need = range(40), 20
+    if spec:
+        a, b = map(int, spec.split("-"))
+        views = range(a, b + 1)
+        need = len(views)
+    return views, need
+
+
 def main():
-    p = argparse.ArgumentParser()
+    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("step", choices=["licenses", "download"])
     p.add_argument("--start", type=int, default=0)
     p.add_argument("--end", type=int, default=1000)
@@ -160,11 +198,7 @@ def main():
     if args.step == "licenses":
         licenses()
         return
-    views, need = range(40), 20
-    if args.views:
-        a, b = map(int, args.views.split("-"))
-        views = range(a, b + 1)
-        need = len(views)
+    views, need = parse_views(args.views)
     order = json.load(open(osp.join(META, "objaverse_ccby_order.json")))["order"][args.start:args.end]
     os.makedirs(args.out, exist_ok=True)
     t0, stats = time.time(), {}

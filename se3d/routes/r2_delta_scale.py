@@ -7,6 +7,13 @@ Loss: token SmoothL1 + cosine to the target latent (z* or z_gt), optional image 
 the frozen decoder against the true target view. Split: last --n_test objects are unseen.
 Eval: decode LPIPS vs the true target view on --n_eval unseen objects (all camera steps):
 model, identity z0, oracle z*, ceiling z_gt.
+
+Usage (needs a CUDA GPU, the SE2 checkpoint and the r2_search_scale parts):
+    python -m se3d.routes.r2_delta_scale --out <dir> [--parts <dir> ...] [--arch mixer|token|transformer]
+        [--target zstar|zgt] [--steps 60000] [--resume]
+
+Outputs (in --out): config.json, history.json (baselines, validation curve, best),
+model_best.pt / model_last.pt (state dicts), resume.pt (with --resume).
 """
 import argparse
 import glob
@@ -27,6 +34,7 @@ from se3d.se2.wrapper import SE2
 
 
 def load_parts(d):
+    """Concatenate the part*.pt files of one r2_search_scale run (in part order) into one dict."""
     P = [torch.load(f, weights_only=False) for f in sorted(glob.glob(osp.join(d, "part*.pt")), key=lambda f: int(f.split("part")[-1][:-3]))]
     cat = lambda k: torch.cat([p[k] for p in P])
     objs = sum([p["objs"] for p in P], [])
@@ -48,7 +56,23 @@ def load_many(dirs):
     return c
 
 
-def main():
+def latent_move_loss(ps, y):
+    """Token SmoothL1 (beta 0.1) + (1 - mean token cosine) between predicted and target latents [N,T,C]."""
+    return F.smooth_l1_loss(ps, y, beta=0.1) + (1 - F.cosine_similarity(ps, y, dim=-1).mean())
+
+
+def split_indices(O, n_test, max_train=0, n_eval=200):
+    """Object split: the last n_test objects are unseen. Returns (train, unseen, eval = first n_eval unseen)."""
+    te = list(range(O - n_test, O))
+    tr = list(range(O - n_test))
+    if max_train:
+        tr = tr[:max_train]
+    ev = te[:n_eval]
+    return tr, te, ev
+
+
+def build_parser():
+    """Command-line flags of main()."""
     p = argparse.ArgumentParser()
     p.add_argument("--parts", nargs="+", default=["/fs/nexus-projects/genwildsplat/vinayakg/se3d/r2_scale10k"])
     p.add_argument("--heads", type=int, default=8)
@@ -67,7 +91,11 @@ def main():
     p.add_argument("--val_every", type=int, default=5000)
     p.add_argument("--init", default=None, help="start from this state dict")
     p.add_argument("--out", required=True)
-    args = p.parse_args()
+    return p
+
+
+def main():
+    args = build_parser().parse_args()
     os.makedirs(args.out, exist_ok=True)
     c = load_many(args.parts)
     O, V = len(c["objs"]), len(c["tgt_views"])
@@ -77,11 +105,7 @@ def main():
     W = c["w2c"].numpy()
     rel = torch.tensor(np.stack([normalise_cameras(W[o], 0, mode="src_dist")[0] for o in range(O)]), dtype=torch.float32)
     K = c["K"].float()
-    te = list(range(O - args.n_test, O))
-    tr = list(range(O - args.n_test))
-    if args.max_train:
-        tr = tr[:args.max_train]
-    ev = te[:args.n_eval]
+    tr, te, ev = split_indices(O, args.n_test, args.max_train, args.n_eval)
     tgt = c[args.target]
     a = {"arch": args.arch, "width": args.width, "depth": args.depth, "heads": args.heads}
     net = build_move_net(a).cuda()
@@ -147,7 +171,7 @@ def main():
             pr = forward(idx)
         ps = se2.spherify(pr.float().flatten(0, 1))
         y = tgt[torch.tensor(idx)].float().cuda().flatten(0, 1)
-        loss = F.smooth_l1_loss(ps, y, beta=0.1) + (1 - F.cosine_similarity(ps, y, dim=-1).mean())
+        loss = latent_move_loss(ps, y)
         if lp is not None:
             sub = np.random.choice(len(ps), 8, replace=False)
             xh = se2.decode(ps[sub], None, 0.0) * 0.5 + 0.5

@@ -13,6 +13,11 @@ before the generator sees it.
 
 prefill: fill unknown pixels so the encoder never sees zeros ('nn' nearest
 known pixel, 'median' masked median blur, 'blur' normalized Gaussian, 'telea').
+
+Usage (library):
+    from se3d.geometry.warp import forward_warp, prefill_object
+    rgb, known, depth = forward_warp(src_rgb, src_depth, K, w2c_src, K, w2c_tgt, H, W)
+    filled = prefill_object(rgb, known, known, mode="nn")
 """
 import cv2
 import numpy as np
@@ -62,6 +67,7 @@ def forward_warp(src_rgb, src_depth, K_src, w2c_src, K_tgt, w2c_tgt, H, W, src_m
 
 
 def _np(x):
+    """Tensor -> NumPy array (other inputs pass through)."""
     return x.detach().cpu().numpy() if torch.is_tensor(x) else x
 
 

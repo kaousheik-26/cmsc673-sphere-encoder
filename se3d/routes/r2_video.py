@@ -1,9 +1,12 @@
 """
-R2 as a video (ORACLE: each latent is searched against the true view). For one object:
+Route 2 (latent search) as a video (ORACLE: each latent is searched against the true view). For one object:
 latent search from the input photo's latent z0 (mu pull toward z0) at cameras on two
 elevation rings -> decode -> Gaussian splat on those decodes -> smooth 360 path.
 Outputs: <out>.mp4 (input | true | 3D splat of the searched views), <out>.png (true /
 searched decode at every 4th ring camera), <out>.json (ring + path metrics).
+
+Usage (needs a CUDA GPU, nvdiffrast, gsplat, the SE2 checkpoint and the GSO meshes):
+    python -m se3d.routes.r2_video --object <name> --out <path prefix> [--rings 10 40] [--steps 400]
 """
 import argparse
 import json
@@ -23,7 +26,8 @@ from se3d.data.images import load_rgba_white
 from se3d.se2.wrapper import SE2
 
 
-def main():
+def build_parser():
+    """Command-line flags of main()."""
     p = argparse.ArgumentParser()
     p.add_argument("--root", default="/fs/nexus-scratch/vinayakg/se3d/data/overfit")
     p.add_argument("--object", required=True)
@@ -37,7 +41,11 @@ def main():
     p.add_argument("--gs_iters", type=int, default=6000)
     p.add_argument("--sh_degree", type=int, default=0)
     p.add_argument("--out", required=True)
-    args = p.parse_args()
+    return p
+
+
+def main():
+    args = build_parser().parse_args()
     meta = json.load(open(osp.join(args.root, args.object, "cameras.json")))
     K = syncdreamer_K(256)
     Kt = torch.tensor(K, dtype=torch.float32, device="cuda")

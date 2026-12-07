@@ -1,9 +1,19 @@
 """
-Find, per GSO30 object, the mesh orientation that reproduces SyncDreamer's
-renders: search the 24 axis-aligned rotations x yaw (5 deg, then 0.5 deg
-refinement) for max mean mask IoU over the 16 sd16 views. Writes
-<data>/gso30_syncdreamer/alignment.json: {obj: {"R": 3x3, "iou_mean", "iou_min"}}.
+Find, per GSO30 object, the mesh orientation that reproduces SyncDreamer's renders.
+
+For every object the search tries the 24 axis-aligned rotations x yaw (5 deg grid,
+then a 0.5 deg refinement around the best yaw) and keeps the rotation with the
+highest mean mask IoU against SyncDreamer's own renders (4 views during the search,
+all 16 sd16 views for the final score). Needs a CUDA GPU (nvdiffrast).
+
+Usage:
+    python -m se3d.data.align_gso30
+
+Output:
+    /fs/nexus-scratch/vinayakg/se3d/data/gso30_syncdreamer/alignment.json
+    {obj: {"R": 3x3, "yaw": deg, "iou_mean": float, "iou_min": float}}
 """
+import argparse
 import itertools
 import json
 
@@ -17,6 +27,7 @@ from se3d.geometry.render_mesh import Renderer, TexturedMesh
 
 
 def rot24():
+    """The 24 proper rotations that map coordinate axes to (signed) axes, as 3x3 arrays."""
     out = []
     for perm in itertools.permutations(range(3)):
         for signs in itertools.product([1, -1], repeat=3):
@@ -29,11 +40,34 @@ def rot24():
 
 
 def yaw(deg):
+    """Rotation about +Z by `deg` degrees, 3x3."""
     a = np.deg2rad(deg)
     return np.array([[np.cos(a), -np.sin(a), 0], [np.sin(a), np.cos(a), 0], [0, 0, 1]])
 
 
+def search_rotation(score):
+    """Coarse-to-fine orientation search.
+
+    score(R) -> (mean_iou, per_view_ious) for a 3x3 rotation R.
+    Returns (R0, y0): the best axis rotation and the best yaw in degrees, so the
+    final rotation is yaw(y0) @ R0. Ties keep the first candidate found.
+    """
+    best = (-1, None)
+    for R in rot24():
+        for y in range(0, 360, 5):
+            s, _ = score(yaw(y) @ R)
+            if s > best[0]:
+                best = (s, (R, y))
+    R0, y0 = best[1]
+    for y in np.arange(y0 - 5, y0 + 5.01, 0.5):
+        s, _ = score(yaw(y) @ R0)
+        if s > best[0]:
+            best = (s, (R0, float(y)))
+    return best[1]
+
+
 def main():
+    argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter).parse_args()
     import os
 
     rend = Renderer()
@@ -48,6 +82,7 @@ def main():
         v0 = base.v.clone()
 
         def score(R, views=(0, 4, 8, 12)):
+            # rotate, then re-normalise to a unit max bbox side centred at the origin
             v = v0 @ torch.tensor(R, dtype=torch.float32, device="cuda").T
             lo, hi = v.min(0).values, v.max(0).values
             base.v = (v - (lo + hi) / 2) / (hi - lo).max()
@@ -58,18 +93,7 @@ def main():
                 ious.append(((a & b).sum() / (a | b).sum().clamp_min(1)).item())
             return float(np.mean(ious)), ious
 
-        best = (-1, None)
-        for R in rot24():
-            for y in range(0, 360, 5):
-                s, _ = score(yaw(y) @ R)
-                if s > best[0]:
-                    best = (s, (R, y))
-        R0, y0 = best[1]
-        for y in np.arange(y0 - 5, y0 + 5.01, 0.5):
-            s, _ = score(yaw(y) @ R0)
-            if s > best[0]:
-                best = (s, (R0, float(y)))
-        R0, y0 = best[1]
+        R0, y0 = search_rotation(score)
         s, ious = score(yaw(y0) @ R0, views=range(16))
         Rf = yaw(y0) @ R0
         res[obj] = {"R": Rf.tolist(), "yaw": y0, "iou_mean": s, "iou_min": float(min(ious))}

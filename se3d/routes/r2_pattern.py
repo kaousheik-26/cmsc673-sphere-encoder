@@ -15,7 +15,11 @@ Deltas: dS = z* - z0 (the nudge), dG = z_gt - z0 (the encoder's own change).
      decode LPIPS vs the target view for: identity z0, z0 + mean train delta(d),
      ridge z0 -> delta (PCA of z0), oracle z*, ceiling z_gt
   Picture: z0 + t * mean_delta(d) on unseen objects for growing t (does it turn the object?)
-Outputs: <out>/pattern.json, <out>/*.png
+Usage (needs a CUDA GPU, the SE2 checkpoint, LPIPS weights and the GSO-300 renders):
+    python -m se3d.routes.r2_pattern --out <dir> [--runs <dir with part*/>] [--n_test 40] [--pca_k 64]
+
+Outputs: <out>/pattern.json, <out>/mean_delta_strength.png, <out>/latents.pt (the cache
+read by r2_delta_model.py: z0, z*, z_gt, images, cameras).
 """
 import argparse
 import glob
@@ -34,20 +38,81 @@ from se3d.se2.wrapper import SE2
 
 
 def unit(x):
+    """x / |x| along the last dim (clamped at 1e-8)."""
     return x / x.norm(dim=-1, keepdim=True).clamp_min(1e-8)
 
 
 def ang(a, b):
+    """Angle in degrees between a and b along the last dim."""
     return torch.rad2deg(torch.acos(F.cosine_similarity(a, b, dim=-1).clamp(-1, 1)))
 
 
-def main():
+def pattern_stats(dl, deltas, M, T, C):
+    """P2-P6 for the latent deltas dl [O, len(deltas), T*C] of O objects.
+
+    M [O,T] bool object tokens. Returns {"by_delta", "composition", "pca_explained",
+    "random_coherence"}: per-step coherence / pairwise cosine / token-mean and object shares,
+    +d vs -d cosine, 1 vs 2 step composition (17/34 deg), cumulative PCA explained variance."""
+    O = dl.shape[0]
+    res = {}
+    for k, d in enumerate(deltas):
+        u = unit(dl[:, k])
+        g = unit(dl[:, k].view(O, T, C).mean(1))
+        cos = u @ u.T
+        off = cos[~torch.eye(O, dtype=torch.bool, device=cos.device)]
+        res[d] = {"coherence": u.mean(0).norm().item(), "pair_cos": off.mean().item(),
+                  "coherence_tokenmean": g.mean(0).norm().item(),
+                  "tokenmean_share": (dl[:, k].view(O, T, C).mean(1).norm(dim=-1) ** 2 * T / dl[:, k].norm(dim=-1) ** 2).mean().item(),
+                  "obj_energy_share": ((dl[:, k].view(O, T, C).norm(dim=-1) ** 2 * M).sum(1) / (dl[:, k].view(O, T, C).norm(dim=-1) ** 2).sum(1)).mean().item(),
+                  "obj_token_share": M.float().mean(1).mean().item()}
+    for d in deltas:
+        if -d in deltas and d > 0:
+            kp, km = deltas.index(d), deltas.index(-d)
+            res[d]["cos_plus_minus"] = F.cosine_similarity(dl[:, kp], dl[:, km], dim=-1).mean().item()
+    # P4 composition on the +17/+34 and -17/-34 steps (2 steps vs 1 step)
+    comp = {}
+    for a, b in ((17, 34), (-17, -34)):
+        if a in deltas and b in deltas:
+            ka, kb = deltas.index(a), deltas.index(b)
+            comp[f"{a}->{b}"] = {"cos": F.cosine_similarity(dl[:, ka], dl[:, kb], dim=-1).mean().item(),
+                                 "size_ratio": (dl[:, kb].norm(dim=-1) / dl[:, ka].norm(dim=-1)).mean().item()}
+    # P5 low rank over all deltas
+    A = dl.flatten(0, 1)
+    A = A - A.mean(0)
+    sv = torch.linalg.eigvalsh(A @ A.T).flip(0).clamp_min(0)  # squared singular values
+    ev = (sv.cumsum(0) / sv.sum()).cpu().numpy()
+    return {"by_delta": res, "composition": comp,
+            "pca_explained": {k: float(ev[k - 1]) for k in (1, 5, 10, 50, 100) if k <= len(ev)},
+            "random_coherence": 1 / np.sqrt(O)}
+
+
+def ridge_cv_lambda(X1, Y, lams=(1e-1, 1e0, 1e1, 1e2, 1e3, 1e4)):
+    """Pick the ridge lambda by 4-fold CV (fold = row index mod 4). X1 [n,k+1], Y [n,D] -> (lam, sq. error)."""
+    best = None
+    for lam in lams:
+        err = 0.0
+        for f_ in range(4):
+            vi = torch.arange(X1.shape[0], device=X1.device) % 4 == f_
+            A, B = X1[~vi], Y[~vi]
+            W = torch.linalg.solve(A.T @ A + lam * torch.eye(A.shape[1], device=A.device), A.T @ B)
+            err += ((X1[vi] @ W - Y[vi]) ** 2).sum().item()
+        if best is None or err < best[1]:
+            best = (lam, err)
+    return best
+
+
+def build_parser():
+    """Command-line flags of main()."""
     p = argparse.ArgumentParser()
     p.add_argument("--runs", default="/fs/nexus-scratch/vinayakg/se3d/results/r2_scale200")
     p.add_argument("--n_test", type=int, default=40)
     p.add_argument("--pca_k", type=int, default=64)
     p.add_argument("--out", required=True)
-    args = p.parse_args()
+    return p
+
+
+def main():
+    args = build_parser().parse_args()
     os.makedirs(args.out, exist_ok=True)
     rows = []
     for f in sorted(glob.glob(osp.join(args.runs, "part*", "results.json"))):
@@ -89,36 +154,7 @@ def main():
     out = {"objects": O, "deltas": deltas}
 
     def stats(dl, name):
-        res = {}
-        for k, d in enumerate(deltas):
-            u = unit(dl[:, k])
-            g = unit(dl[:, k].view(O, T, C).mean(1))
-            cos = u @ u.T
-            off = cos[~torch.eye(O, dtype=torch.bool, device=cos.device)]
-            res[d] = {"coherence": u.mean(0).norm().item(), "pair_cos": off.mean().item(),
-                      "coherence_tokenmean": g.mean(0).norm().item(),
-                      "tokenmean_share": (dl[:, k].view(O, T, C).mean(1).norm(dim=-1) ** 2 * T / dl[:, k].norm(dim=-1) ** 2).mean().item(),
-                      "obj_energy_share": ((dl[:, k].view(O, T, C).norm(dim=-1) ** 2 * M).sum(1) / (dl[:, k].view(O, T, C).norm(dim=-1) ** 2).sum(1)).mean().item(),
-                      "obj_token_share": M.float().mean(1).mean().item()}
-        for d in deltas:
-            if -d in deltas and d > 0:
-                kp, km = deltas.index(d), deltas.index(-d)
-                res[d]["cos_plus_minus"] = F.cosine_similarity(dl[:, kp], dl[:, km], dim=-1).mean().item()
-        # P4 composition on the +17/+34 and -17/-34 steps (2 steps vs 1 step)
-        comp = {}
-        for a, b in ((17, 34), (-17, -34)):
-            if a in deltas and b in deltas:
-                ka, kb = deltas.index(a), deltas.index(b)
-                comp[f"{a}->{b}"] = {"cos": F.cosine_similarity(dl[:, ka], dl[:, kb], dim=-1).mean().item(),
-                                     "size_ratio": (dl[:, kb].norm(dim=-1) / dl[:, ka].norm(dim=-1)).mean().item()}
-        # P5 low rank over all deltas
-        A = dl.flatten(0, 1)
-        A = A - A.mean(0)
-        sv = torch.linalg.eigvalsh(A @ A.T).flip(0).clamp_min(0)  # squared singular values
-        ev = (sv.cumsum(0) / sv.sum()).cpu().numpy()
-        out[name] = {"by_delta": res, "composition": comp,
-                     "pca_explained": {k: float(ev[k - 1]) for k in (1, 5, 10, 50, 100) if k <= len(ev)},
-                     "random_coherence": 1 / np.sqrt(O)}
+        out[name] = pattern_stats(dl, deltas, M, T, C)
         print(name, json.dumps(out[name], indent=None)[:1500], flush=True)
 
     # P1 size
@@ -160,16 +196,7 @@ def main():
         for nm, dl in (("zstar", dS), ("zgt", dG)):
             m = dl[tr, k].mean(0)
             res[f"mean_delta_{nm}"] = dec_lpips(Z0[te] + m, xt).mean().item()
-            best = None
-            for lam in (1e-1, 1e0, 1e1, 1e2, 1e3, 1e4):  # pick lambda by 4-fold CV on train objects
-                err = 0.0
-                for f_ in range(4):
-                    vi = torch.arange(len(tr), device=Xtr.device) % 4 == f_
-                    A, B = Xtr1[~vi], dl[tr, k][~vi]
-                    W = torch.linalg.solve(A.T @ A + lam * torch.eye(A.shape[1], device=A.device), A.T @ B)
-                    err += ((Xtr1[vi] @ W - dl[tr, k][vi]) ** 2).sum().item()
-                if best is None or err < best[1]:
-                    best = (lam, err)
+            best = ridge_cv_lambda(Xtr1, dl[tr, k])  # 4-fold CV on train objects
             W = torch.linalg.solve(Xtr1.T @ Xtr1 + best[0] * torch.eye(Xtr1.shape[1], device=Xtr1.device), Xtr1.T @ dl[tr, k])
             res[f"ridge_{nm}"] = dec_lpips(Z0[te] + Xte1 @ W, xt).mean().item()
             res[f"ridge_{nm}_lambda"] = best[0]

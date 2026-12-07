@@ -1,6 +1,13 @@
 """
 Image metrics. Images are float tensors in [0, 1], [B, 3, H, W] (or [3, H, W]).
 Masked variants evaluate only where mask > 0.5 (object pixels).
+Each metric returns one value per image, [B].
+
+Usage (library):
+    from se3d.eval.metrics import psnr, ssim, lpips, all_metrics
+    p = psnr(pred, gt)                      # [B] dB
+    m = all_metrics(pred, gt, mask)         # {"psnr", "ssim", "lpips_vgg", "*_masked"} floats
+LPIPS loads the `lpips` package (VGG backbone weights from the torch hub cache).
 """
 import functools
 
@@ -9,6 +16,7 @@ import torch.nn.functional as F
 
 
 def _b(x):
+    """Add a batch dim to a single [3, H, W] image."""
     return x[None] if x.ndim == 3 else x
 
 
@@ -23,6 +31,7 @@ def _m(mask):
 
 
 def psnr(pred, gt, mask=None):
+    """PSNR in dB for peak 1.0, [B]; with a mask, the MSE is the mean over mask pixels."""
     pred, gt = _b(pred).float(), _b(gt).float()
     se = (pred - gt).square()
     if mask is None:
@@ -34,6 +43,7 @@ def psnr(pred, gt, mask=None):
 
 
 def _gauss(win=11, sigma=1.5, device="cpu"):
+    """Normalised 2-D Gaussian window as a depthwise conv weight, [3, 1, win, win]."""
     x = torch.arange(win, dtype=torch.float32, device=device) - win // 2
     g = torch.exp(-x.square() / (2 * sigma**2))
     g = g / g.sum()
@@ -41,6 +51,7 @@ def _gauss(win=11, sigma=1.5, device="cpu"):
 
 
 def ssim(pred, gt, mask=None):
+    """SSIM (11x11 Gaussian window, sigma 1.5, zero padding), [B]; masked = mean of the SSIM map on the mask."""
     pred, gt = _b(pred).float(), _b(gt).float()
     w = _gauss(device=pred.device)
     mu1, mu2 = F.conv2d(pred, w, padding=5, groups=3), F.conv2d(gt, w, padding=5, groups=3)
@@ -57,6 +68,7 @@ def ssim(pred, gt, mask=None):
 
 @functools.lru_cache(maxsize=4)
 def _lpips_net(net, device):
+    """Cached frozen LPIPS network ("vgg" or "alex") on `device`."""
     import lpips
 
     return lpips.LPIPS(net=net, verbose=False).to(device).eval().requires_grad_(False)
@@ -75,6 +87,7 @@ def lpips(pred, gt, net="vgg", mask=None):
 
 
 def all_metrics(pred, gt, mask=None):
+    """Batch-mean PSNR, SSIM and LPIPS-VGG as floats, plus masked versions when a mask is given."""
     with torch.no_grad():
         out = {
             "psnr": psnr(pred, gt).mean().item(),

@@ -1,8 +1,18 @@
-"""Running colored point cloud for autoregressive warp-and-fill (R1)."""
+"""
+Running colored point cloud for autoregressive warp-and-fill (R1): views are
+unprojected into one world-frame cloud and the cloud is splatted into new cameras.
+
+Usage (library):
+    from se3d.geometry.pointcloud import PointCloud
+    pc = PointCloud(device="cuda")
+    pc.add_view(rgb, depth, K, w2c, mask, view_id=0, edge_thresh=0.04, erode=2)
+    rgb_t, known_t, depth_t = pc.render(K, w2c_target, H, W)
+"""
 import torch
 import torch.nn.functional as F
 
 from se3d.geometry.cameras import unproject_depth
+from se3d.geometry.warp import splat_points
 
 
 def edge_filter(depth, mask, rel_thresh=0.04, erode=2):
@@ -18,10 +28,11 @@ def edge_filter(depth, mask, rel_thresh=0.04, erode=2):
     jump = torch.maximum(dmax - d, d - dmin) / d.clamp_min(1e-6)
     keep = (m > 0.5) & (jump < rel_thresh)
     return keep[0, 0] & mask
-from se3d.geometry.warp import splat_points
 
 
 class PointCloud:
+    """World-frame points xyz [P,3], colours rgb [P,3] and the view each point came from."""
+
     def __init__(self, device="cuda"):
         self.xyz = torch.zeros(0, 3, device=device)
         self.rgb = torch.zeros(0, 3, device=device)
@@ -29,6 +40,7 @@ class PointCloud:
 
     @property
     def n(self):
+        """Number of points."""
         return self.xyz.shape[0]
 
     def add_view(self, rgb, depth, K, w2c, mask, view_id=0, edge_thresh=0.0, erode=0):

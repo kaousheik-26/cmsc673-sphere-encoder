@@ -2,6 +2,12 @@
 Camera utilities. Convention everywhere: OpenCV (x right, y down, z forward),
 world-to-camera extrinsics w2c = [R | t] (4x4), intrinsics K (3x3, pixels).
 World frame for object renders: Z up (as SyncDreamer / Blender).
+NumPy helpers return float64 arrays; the torch helpers work in float32.
+
+Usage (library):
+    from se3d.geometry.cameras import orbit_w2c, syncdreamer_K, project_points
+    w2c = orbit_w2c(azimuth_deg=30, elevation_deg=20, radius=1.5)   # [4, 4]
+    uv, z = project_points(points_world, syncdreamer_K(256), w2c)    # [M, 2], [M]
 """
 import math
 
@@ -34,18 +40,21 @@ def orbit_w2c(azimuth_deg, elevation_deg, radius, target=(0.0, 0.0, 0.0)):
 
 
 def intrinsics_from_fov(fov_deg, width, height=None):
+    """Pinhole K (3x3) from a horizontal FOV in degrees; principal point at the image centre."""
     height = height or width
     f = 0.5 * width / math.tan(math.radians(fov_deg) / 2)
     return np.array([[f, 0, width / 2], [0, f, height / 2], [0, 0, 1.0]])
 
 
 def syncdreamer_K(size=256):
+    """K (3x3) of the SyncDreamer / Blender render cameras at a square image size."""
     # lens 35 mm, sensor 32 mm -> f = 35/32 * size; 280 px at 256 (camera-16.pkl)
     f = 35.0 / 32.0 * size
     return np.array([[f, 0, size / 2], [0, f, size / 2], [0, 0, 1.0]])
 
 
 def cam_center(w2c):
+    """Camera centre in world coordinates, -R^T t."""
     R, t = w2c[:3, :3], w2c[:3, 3]
     return -R.T @ t
 

@@ -5,6 +5,10 @@ Objects: G-Objaverse folders (views 0..23 = azimuth ring every
 -15/-45/-90 deg). Search: from z0 = F(E(x_src)), mu pull to z0 (see r2_latent_search.search).
 Saves <out>/part{i}.pt: objs, tgt_views, z0 [O,T,C] fp16, zstar / zgt [O,V,T,C] fp16,
 w2c [O,1+V,4,4], K [O,1+V,3,3], lpips_zstar / lpips_ceiling [O,V] (decode at a = 0).
+A part that already exists is skipped, so the job can be re-submitted safely.
+
+Usage (needs a CUDA GPU, the SE2 checkpoint and LPIPS weights; one job per part):
+    python -m se3d.routes.r2_search_scale --list objects.txt --part 0 --n_parts 50 --out <dir>
 """
 import argparse
 import json
@@ -21,7 +25,27 @@ from se3d.data.images import load_rgba_white
 from se3d.se2.wrapper import SE2
 
 
-def main():
+def select_objects(objs, targets):
+    """Keep the object folders that have cameras.json with more than max(targets) frames.
+
+    Returns (kept folders, w2c list of [1+V,4,4], K list of [1+V,3,3]) for views [0] + targets."""
+    keep, W, K = [], [], []
+    for o in objs:
+        if not osp.exists(osp.join(o, "cameras.json")):  # incomplete download
+            continue
+        m = json.load(open(osp.join(o, "cameras.json")))
+        fr = m["frames"]
+        if len(fr) <= max(targets):
+            continue
+        idx = [0] + targets
+        keep.append(o)
+        W.append(np.stack([np.array(fr[i]["w2c"], dtype=np.float64) for i in idx]))
+        K.append(np.stack([np.array(fr[i].get("K", m.get("K")), dtype=np.float64) for i in idx]))
+    return keep, W, K
+
+
+def build_parser():
+    """Command-line flags of main()."""
     p = argparse.ArgumentParser()
     p.add_argument("--list", required=True, help="file with one object folder per line")
     p.add_argument("--part", type=int, required=True)
@@ -31,7 +55,11 @@ def main():
     p.add_argument("--mu", type=float, default=1.0)
     p.add_argument("--batch", type=int, default=16)
     p.add_argument("--out", required=True)
-    args = p.parse_args()
+    return p
+
+
+def main():
+    args = build_parser().parse_args()
     os.makedirs(args.out, exist_ok=True)
     dst = osp.join(args.out, f"part{args.part}.pt")
     if osp.exists(dst):
@@ -39,19 +67,7 @@ def main():
         return
     allo = [l.strip() for l in open(args.list) if l.strip()]
     objs = allo[args.part::args.n_parts]
-    keep, W, K = [], [], []
-    for o in objs:
-        if not osp.exists(osp.join(o, "cameras.json")):  # incomplete download
-            continue
-        m = json.load(open(osp.join(o, "cameras.json")))
-        fr = m["frames"]
-        if len(fr) <= max(args.targets):
-            continue
-        idx = [0] + args.targets
-        keep.append(o)
-        W.append(np.stack([np.array(fr[i]["w2c"], dtype=np.float64) for i in idx]))
-        K.append(np.stack([np.array(fr[i].get("K", m.get("K")), dtype=np.float64) for i in idx]))
-    objs = keep
+    objs, W, K = select_objects(objs, args.targets)
     print(f"part {args.part}: {len(objs)} objects x {len(args.targets)} targets, {args.steps} steps", flush=True)
     se2 = SE2("large-fdlite-256")
     V = len(args.targets)

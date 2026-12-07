@@ -6,6 +6,12 @@ lights)), so every view of an object is photometrically consistent; this is the
 ground truth for our probes and GS ceiling, not a match to Blender lighting.
 Outputs per view: rgb [H,W,3] in [0,1] composited on white, alpha [H,W],
 depth [H,W] (OpenCV z, 0 = background).
+
+Usage (library; Renderer needs CUDA and nvdiffrast):
+    from se3d.geometry.render_mesh import TexturedMesh, Renderer, save_view
+    mesh = TexturedMesh("model.obj")                  # normalised to a unit bbox
+    view = Renderer().render(mesh, K, w2c, 256, 256)
+    save_view("out/000", view)                        # writes out/000.png (RGBA), out/000_depth.npy
 """
 import numpy as np
 import torch
@@ -24,6 +30,9 @@ AMBIENT = 0.45
 
 
 class TexturedMesh:
+    """OBJ mesh with a UV texture, rotated to Z-up and (by default) scaled to a unit max bbox
+    side centred at the origin. Holds v [V,3], f [F,3] int32, uv [V,2], tex [1,h,w,3], vn [V,3]."""
+
     def __init__(self, obj_path, axis=OBJ_TO_ZUP, normalize="syncdreamer", device="cuda"):
         m = trimesh.load(obj_path, process=False, force="mesh")
         v = np.asarray(m.vertices, dtype=np.float64) @ axis.T
@@ -63,6 +72,8 @@ class TexturedMesh:
 
 
 class Renderer:
+    """nvdiffrast rasteriser with fixed world-space lights (view-independent shading)."""
+
     def __init__(self, device="cuda"):
         import nvdiffrast.torch as dr
 
@@ -75,6 +86,8 @@ class Renderer:
 
     @torch.no_grad()
     def render(self, mesh, K, w2c, height, width, background=1.0, ssaa=2):
+        """Render one view with ssaa x ssaa supersampling.
+        Returns {"rgb": [H,W,3] on `background`, "alpha": [H,W], "depth": [H,W] (0 = background)}."""
         dr = self.dr
         H, W = height * ssaa, width * ssaa
         Ks = np.array(K, dtype=np.float64).copy()
@@ -115,6 +128,7 @@ class Renderer:
 
 
 def save_view(out_prefix, view):
+    """Write <out_prefix>.png (RGBA uint8) and <out_prefix>_depth.npy (float32)."""
     rgb = (view["rgb"].cpu().numpy() * 255 + 0.5).astype(np.uint8)
     a = (view["alpha"].cpu().numpy() * 255 + 0.5).astype(np.uint8)
     Image.fromarray(np.concatenate([rgb, a[..., None]], -1)).save(out_prefix + ".png")

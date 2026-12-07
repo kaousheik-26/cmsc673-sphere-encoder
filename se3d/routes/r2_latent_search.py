@@ -1,5 +1,5 @@
 """
-Route R2: latent search. Given a source view and a GT target view of the same
+Route 2: latent search. Given a source view and a GT target view of the same
 object, optimise only the latent so the frozen SE2 decoder outputs the target:
 
     z = F(u),  L = LPIPS_vgg(D(z, y, a_dec), x_tgt) + L1 + mu * angle(z, z0)^2
@@ -12,6 +12,17 @@ per-token norm stats. Every optimum is re-decoded at a in {10, 20, 40} with the
 object's shared e (A6). z* is saved (fp16) for the A1-A6 analyses.
 
 Pairs come from a render protocol folder: (source frame, target frame) lists.
+
+Usage (needs a CUDA GPU, the SE2 checkpoint, LPIPS weights and the GSO renders under DATA):
+    python -m se3d.routes.r2_latent_search --out <dir> [--protocol dev_orbit] [--deltas 15 30]
+        [--inits z0 zgt warp random] [--mus 0] [--steps 1500] [--optimizer adam|riemannian]
+Library:
+    from se3d.routes.r2_latent_search import search
+    best, log = search(se2, x_tgt, u0, z0, z_gt, None, steps, lr, mu, a_dec)
+
+Outputs (in --out): results.json (one record per pair x init x mu, with the loss curve),
+summary.json (means per init|mu|delta), zstar/<obj>_d<delta>_<init>_mu<mu>.pt (fp16 z*),
+grid_<init>_mu<mu>.png (source | target | ceiling | z* | re-decoded at a = 20).
 """
 import argparse
 import json
@@ -49,6 +60,12 @@ def token_warp_init(se2, v, i_src, i_tgt, z_src, e):
 
 
 def search(se2, x_tgt, u0, z0, z_gt, y, steps, lr, mu, a_dec, optimizer="adam", log_every=50):
+    """Optimise latents so the frozen decoder reproduces x_tgt.
+
+    x_tgt [B,3,H,W] in [0,1]; u0 / z0 / z_gt [B,T,C] (start point, pull anchor, encoder latent of
+    the target, the last for logging only). mu weights the pull 2 (1 - cos(z, z0)).
+    Returns (best, log): best = {"lpips_alex" [B], "z" [B,T,C], "step" [B]} chosen by LPIPS-alex on
+    the logged steps; log = list of per-step dicts (lists over the batch)."""
     lp_vgg = _lpips_net("vgg", "cuda")
     lp_alex = _lpips_net("alex", "cuda")
     B = x_tgt.shape[0]
@@ -114,7 +131,23 @@ def build_pairs(protocol, objects, deltas):
     return pairs
 
 
-def main():
+def summarize_results(results):
+    """Mean of the main metrics per "init|mu|delta" key (sorted), plus the count n."""
+    summ = {}
+    for r in results:
+        key = f"{r['init']}|mu{r['mu']:g}|d{int(r['delta'])}"
+        summ.setdefault(key, []).append(r)
+    rows = {}
+    for key, rs in sorted(summ.items()):
+        rows[key] = {m: float(np.mean([r[m] for r in rs])) for m in
+                     ["lpips", "psnr", "lpips_init", "lpips_ceiling", "lpips_redec_a10", "lpips_redec_a20", "lpips_redec_a40",
+                      "ang_zstar_zgt", "ang_zstar_z0", "ang_z0_zgt", "ang_ED_zstar", "best_step"]}
+        rows[key]["n"] = len(rs)
+    return rows
+
+
+def build_parser():
+    """Command-line flags of main()."""
     p = argparse.ArgumentParser()
     p.add_argument("--model", default="large-fdlite-256")
     p.add_argument("--decoder_ckpt", default=None)
@@ -130,7 +163,11 @@ def main():
     p.add_argument("--batch", type=int, default=8)
     p.add_argument("--seed", type=int, default=0)
     p.add_argument("--out", required=True)
-    args = p.parse_args()
+    return p
+
+
+def main():
+    args = build_parser().parse_args()
     os.makedirs(osp.join(args.out, "zstar"), exist_ok=True)
     se2 = SE2(args.model, decoder_ckpt=args.decoder_ckpt)
     objs = args.objects or sorted(os.listdir(osp.join(DATA, args.protocol)))
@@ -193,17 +230,7 @@ def main():
                       f"last-batch LPIPS z*={m_star_l.mean():.3f} ceil={m_ceil_l.mean():.3f} init={m_init_l.mean():.3f} "
                       f"ang(z*,zgt)={ang_gt.mean():.1f} ang(z0,zgt)={ang_z0_gt.mean():.1f}", flush=True)
     json.dump({"args": vars(args), "results": results}, open(osp.join(args.out, "results.json"), "w"))
-    # summary table
-    summ = {}
-    for r in results:
-        key = f"{r['init']}|mu{r['mu']:g}|d{int(r['delta'])}"
-        summ.setdefault(key, []).append(r)
-    rows = {}
-    for key, rs in sorted(summ.items()):
-        rows[key] = {m: float(np.mean([r[m] for r in rs])) for m in
-                     ["lpips", "psnr", "lpips_init", "lpips_ceiling", "lpips_redec_a10", "lpips_redec_a20", "lpips_redec_a40",
-                      "ang_zstar_zgt", "ang_zstar_z0", "ang_z0_zgt", "ang_ED_zstar", "best_step"]}
-        rows[key]["n"] = len(rs)
+    rows = summarize_results(results)
     json.dump(rows, open(osp.join(args.out, "summary.json"), "w"), indent=1)
     for key, v in rows.items():
         print(f"{key:28s} LPIPS {v['lpips']:.3f} (init {v['lpips_init']:.3f}, ceil {v['lpips_ceiling']:.3f}, "

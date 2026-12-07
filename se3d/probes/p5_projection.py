@@ -7,7 +7,12 @@ pre-filled (nearest). Then x <- D(rotate(F(E(x)), e, a), y=null, a) is iterated 
 times at fixed a in {20, 40, 60, 75, 85} (shared e per object). Per iteration:
 LPIPS / PSNR to the GT target view (whole image, known pixels, hole pixels) and
 KID vs the GT renders of all GSO30 ring32 views. Iteration 0 = the pre-filled warp.
-Output: metrics.json, curves png, a grid per object.
+Needs a CUDA GPU, the SE2 weights and the Inception weights for KID.
+
+Usage:
+    python -m se3d.probes.p5_projection [--objects hat bell] [--iters 10] [--out DIR]
+
+Output: <out>/metrics.json, <out>/p5_curves.png, <out>/grid.png (first 6 samples).
 """
 import argparse
 import json
@@ -30,8 +35,11 @@ ALPHAS = [20, 40, 60, 75, 85]
 
 
 def warped_inputs(v, j):
-    """warp source (view 0) to view j with GT depth; white backdrop known outside
-    hull+margin of the warped object; Text2Room hygiene; nearest pre-fill."""
+    """Warp source (view 0) to view j with GT depth; white backdrop known outside
+    hull+margin of the warped object; Text2Room hygiene; nearest pre-fill.
+
+    Returns (x [H,W,3] pre-filled image, known [H,W] bool after hygiene, gen [H,W] pixels the generator may change).
+    """
     rgb, known_obj, _ = forward_warp(v["rgb"][0], v["depth"][0], v["K"], v["w2c"][0], v["K"], v["w2c"][j], 256, 256)
     rgb, known = with_background(rgb, known_obj, margin=8)
     rgb_c, known_c, gen = mask_hygiene(rgb, known)
@@ -40,7 +48,7 @@ def warped_inputs(v, j):
 
 
 def main():
-    p = argparse.ArgumentParser()
+    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--model", default="large-fdlite-256")
     p.add_argument("--objects", nargs="*", default=DEV_GSO)
     p.add_argument("--iters", type=int, default=10)

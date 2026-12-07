@@ -15,6 +15,12 @@ Sequence = [S source views x 256 tokens ; T target views x 256 tokens].
 - output head (zero-init) adds a residual to a base: target base = the token of
   the FIRST source view at the same grid position, so training starts at
   "copy the source" (identity).
+LatentMoveMLP is a smaller alternative (per-token MLP or MLP-Mixer, no attention).
+
+Usage (library):
+    from se3d.routes.r2_move_net import build_move_net
+    net = build_move_net({"arch": "transformer", "width": 512, "depth": 8, "heads": 8})
+    z_tgt = net(src_tokens, src_K, src_w2c, tgt_K, tgt_w2c)   # [B,T,256,384]
 """
 import math
 
@@ -67,12 +73,15 @@ def rope_2d(dim, g, device):
 
 
 def apply_rope(x, cos, sin):
+    """Rotate-half RoPE: x [..., N, d] with cos/sin [N, d]."""
     x1, x2 = x.chunk(2, -1)
     rot = torch.cat([-x2, x1], -1)
     return x * cos + rot * sin
 
 
 class PRoPEAttention(nn.Module):
+    """Multi-head attention with PRoPE on half of each head's channels and 2D RoPE on the other half."""
+
     def __init__(self, width, heads):
         super().__init__()
         assert width % heads == 0
@@ -108,6 +117,8 @@ class PRoPEAttention(nn.Module):
 
 
 class Block(nn.Module):
+    """Pre-norm transformer block: PRoPE attention + MLP."""
+
     def __init__(self, width, heads, mlp_ratio=4.0):
         super().__init__()
         self.n1, self.n2 = nn.LayerNorm(width), nn.LayerNorm(width)
@@ -120,6 +131,8 @@ class Block(nn.Module):
 
 
 class LatentMoveNet(nn.Module):
+    """Transformer over source + target view tokens; outputs target tokens as copy-of-source + residual."""
+
     def __init__(self, token_dim=384, width=512, depth=8, heads=8, grid=16, image_size=256, use_prope=True):
         super().__init__()
         self.grid, self.patch, self.img = grid, image_size // grid, image_size
@@ -166,6 +179,8 @@ class LatentMoveNet(nn.Module):
 
 
 class MixerBlock(nn.Module):
+    """MLP-Mixer block: optional token-mixing MLP across the grid + channel MLP."""
+
     def __init__(self, width, n_tokens, token_mixing=True, mlp_ratio=4.0):
         super().__init__()
         self.token_mixing = token_mixing

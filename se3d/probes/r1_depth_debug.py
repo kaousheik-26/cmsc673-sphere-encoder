@@ -1,20 +1,29 @@
-"""Analyse R1 --save_views dumps: per generated view, depth error of the running
+"""
+Analyse Route 1 `--save_views` dumps: per generated view, depth error of the running
 point cloud (known pixels) and of the fused depth used for new pixels, raw and
 after one global scale (to separate a global scale offset from shape error).
-Usage: python se3d/probes/r1_depth_debug.py <run_dir>/<obj>_views"""
+Reads <views_dir>/az<deg>.npz files with d_gt, d_render, d_new, known_obj, new.
+
+Usage:
+    python -m se3d.probes.r1_depth_debug <run_dir>/<obj>_views
+
+Output: a table on stdout (no files).
+"""
+import argparse
 import glob
 import os.path as osp
-import sys
 
 import numpy as np
 
 
 def absrel(a, b, m):
+    """Mean |a - b| / b over m where both depths are positive -> (absrel or nan, n_pixels)."""
     m = m & (a > 0) & (b > 0)
     return float(np.mean(np.abs(a[m] - b[m]) / b[m])) if m.any() else float("nan"), int(m.sum())
 
 
 def main(d):
+    """Print the global GT/ours scale and the per-view depth error table for dump folder d."""
     files = sorted(glob.glob(osp.join(d, "az*.npz")), key=lambda f: abs(int(osp.basename(f)[2:-4])))
     # one global scale for the whole run from all known pixels
     num = den = 0.0
@@ -38,4 +47,6 @@ def main(d):
 
 
 if __name__ == "__main__":
-    main(sys.argv[1])
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("views_dir")
+    main(ap.parse_args().views_dir)

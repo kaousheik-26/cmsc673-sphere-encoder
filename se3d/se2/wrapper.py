@@ -14,6 +14,12 @@ without torch.distributed, and exposes the primitives the research plan uses:
 
 Images are [B, 3, H, W] in [-1, 1] (the repo convention). All functions keep
 the autograd graph unless called under torch.no_grad().
+
+Usage (library; needs the `sphere` package and a checkpoint folder under
+DEFAULT_WORKSPACE/experiments/<name>/{cfg.json, ckpt/*.pth}):
+    from se3d.se2.wrapper import SE2
+    se2 = SE2("large-fdlite-256", device="cuda")
+    x_hat = se2.reconstruct(x, alpha_deg=0.0)       # x in [-1, 1], [B, 3, 256, 256]
 """
 
 import json
@@ -72,6 +78,8 @@ def rotate_away_from(z, z_ref, deg, rel_eps=1e-4):
 
 
 def resolve_exp_dir(name_or_dir, workspace=DEFAULT_WORKSPACE):
+    """Checkpoint folder: an existing directory as is, else a MODELS key or folder name
+    under <workspace>/experiments."""
     if osp.isdir(name_or_dir):
         return name_or_dir
     name = MODELS.get(name_or_dir, name_or_dir)
@@ -81,6 +89,7 @@ def resolve_exp_dir(name_or_dir, workspace=DEFAULT_WORKSPACE):
 
 
 def _latest_ckpt(exp_dir):
+    """Last .pth (in sorted name order) in <exp_dir>/ckpt."""
     ckpt_dir = osp.join(exp_dir, "ckpt")
     ckpts = sorted(f for f in os.listdir(ckpt_dir) if f.endswith(".pth"))
     assert ckpts, f"no .pth in {ckpt_dir}"
@@ -88,6 +97,7 @@ def _latest_ckpt(exp_dir):
 
 
 def _normalize_name(name):
+    """Strip DDP / activation-checkpoint / torch.compile prefixes from a state-dict key."""
     return (
         name.replace("module.", "")
         .replace("_checkpoint_wrapped_module.", "")
@@ -96,7 +106,16 @@ def _normalize_name(name):
 
 
 class SE2:
-    """Sphere Encoder 2 built from <exp_dir>/cfg.json with EMA weights."""
+    """Sphere Encoder 2 built from <exp_dir>/cfg.json with EMA weights.
+
+    Args:
+        name_or_dir: MODELS key, experiment folder name or path to a checkpoint folder.
+        device: torch device for the model.
+        use_ema: load the "ema_model" weights when the checkpoint has them.
+        amp_dtype: autocast dtype on CUDA (None = full precision).
+        workspace: root that holds experiments/ and imagenet.json/.
+        decoder_ckpt: optional decoder-only state dict that replaces the decoder weights.
+    """
 
     def __init__(
         self,
@@ -123,7 +142,7 @@ class SE2:
         self.weights = key
         del ckpt, state
         self.decoder_ckpt = decoder_ckpt
-        if decoder_ckpt:  # fine-tuned decoder (se3d/train/ft_decoder.py)
+        if decoder_ckpt:  # decoder-only state dict, e.g. from se3d/train/ft_decoder_obj.py
             dsd = torch.load(decoder_ckpt, map_location="cpu", weights_only=True)
             dsd = {k: v.float() for k, v in dsd.items()}
             msg = model.decoder.load_state_dict(dsd, strict=True)
@@ -143,6 +162,7 @@ class SE2:
 
     # ------------------------------------------------------------------ utils
     def autocast(self):
+        """Autocast context on CUDA with amp_dtype, else a no-op context."""
         if self.amp_dtype is None or self.device.type != "cuda":
             return nullcontext()
         return torch.autocast("cuda", dtype=self.amp_dtype)
@@ -158,6 +178,7 @@ class SE2:
         return y.to(device=self.device, dtype=torch.long)
 
     def _alpha(self, batch_size, alpha_deg):
+        """Angle condition in radians, [B, 1, 1], or None for models without it."""
         if not self.use_angle_cond:
             return None
         a = torch.as_tensor(alpha_deg, dtype=torch.float32, device=self.device)
@@ -173,6 +194,7 @@ class SE2:
         return z.float()
 
     def spherify(self, z, mode=None):
+        """RMS-normalise z onto the model's sphere (mode None = the model's spherify_mode)."""
         mode = mode or self.spherify_mode
         fn = vector_rms_norm if mode == "global" else grid_rms_norm
         return fn(z.float(), zero_mean=False)
@@ -182,6 +204,7 @@ class SE2:
         return self.spherify(self.encode_tokens(x, y))
 
     def sample_noise(self, batch_size, generator=None):
+        """Uniform point on the latent sphere, [B, N, D]."""
         e = torch.randn(
             (batch_size, *self.latent_shape), generator=generator, device=self.device
         )
@@ -205,6 +228,7 @@ class SE2:
 
     @staticmethod
     def rotate_away_from(z, z_ref, deg):
+        """See the module-level rotate_away_from."""
         return rotate_away_from(z, z_ref, deg)
 
     def imagenet_to_model_class(self, idx):
@@ -245,12 +269,15 @@ class SE2:
         return x
 
     def default_sampling_angle(self):
+        """Sampling angle in degrees used by the released models (large vs other decoders)."""
         return 84.0 if self.cfg["vit_dec_model_size"] == "large" else 85.5
 
     @staticmethod
     def to01(x):
+        """[-1, 1] image -> [0, 1], clamped."""
         return (x * 0.5 + 0.5).clamp(0, 1)
 
     @staticmethod
     def from01(x):
+        """[0, 1] image -> [-1, 1]."""
         return x * 2.0 - 1.0
