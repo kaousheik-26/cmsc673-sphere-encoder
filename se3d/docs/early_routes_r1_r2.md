@@ -1,5 +1,8 @@
 # Novel views with a frozen Sphere Encoder 2
 
+> Early experiments (Route 1 and Route 2), before the three main parts of this project. All paths in this
+> document are relative to the `se3d/` folder. Overview of the whole project: [`../README.md`](../README.md).
+
 Can a pretrained **Sphere Encoder 2 (SE2)** show an object from a new camera, given only one
 photo? SE2's encoder and decoder stay **frozen** in everything below; no network is trained.
 

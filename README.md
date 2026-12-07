@@ -1,5 +1,8 @@
 ## Sphere Encoder 2
 
+> **3D tasks with the SE2 latent** (one image → 3D object, scene from 2 posed views, text → multi-view 3D object)
+> live in [`se3d/`](se3d/). Start with [`se3d/README.md`](se3d/README.md); results are in [`se3d/results/`](se3d/results/).
+
 ### Installation
 
 ```bash
