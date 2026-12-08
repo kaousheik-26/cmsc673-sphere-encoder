@@ -138,11 +138,15 @@ def main():
     print("CLAP_REF", res["clap_acc_reference"], flush=True)
 
     # nearest-train distance (memorisation): min over train clips and frame offsets (stride 8) of mean |dB|
-    trm = mels[tr].clamp(LO, hi).to(dev)  # [Ntr, 80, 861]
-    crops = torch.stack([trm[:, :, s:s + FRAMES] for s in range(0, trm.shape[-1] - FRAMES + 1, 16)], 1).flatten(0, 1)
-
-    def nn_dist(m):  # [N, 80, 768] -> [N] dB
-        return torch.stack([(DB * (crops - q).abs().mean((1, 2))).min() for q in m]).cpu()
+    def nn_dist(m):  # [N, 80, 768] -> [N] dB; train clips in chunks so large datasets fit on the GPU
+        best = torch.full((len(m),), float("inf"), device=dev)
+        for c0 in range(0, len(tr), 512):
+            trm = mels[tr[c0:c0 + 512]].clamp(LO, hi).to(dev)
+            crops = torch.stack([trm[:, :, s:s + FRAMES] for s in range(0, trm.shape[-1] - FRAMES + 1, 16)], 1).flatten(0, 1)
+            for qi in range(len(m)):
+                best[qi] = torch.minimum(best[qi], (DB * (crops - m[qi]).abs().mean((1, 2))).min())
+            del trm, crops
+        return best.cpu()
 
     res["nn_train_db_real_test"] = float(nn_dist(tm).mean())
 

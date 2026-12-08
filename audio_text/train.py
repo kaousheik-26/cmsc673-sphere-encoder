@@ -35,6 +35,10 @@ def get_args():
     p.add_argument("--save_every", type=int, default=2000)
     p.add_argument("--seed", type=int, default=0)
     p.add_argument("--act_ckpt", type=int, default=0)
+    # --canvas switches main() to train_canvas() (images-that-sound SE2 fine-tune); --data/--classes are then unused
+    p.add_argument("--canvas", default="", help="images-that-sound mode: .pt with uint8 'train'/'test' [N,256,1024] canvases")
+    # --init: load the checkpoint's "ema" state dict (strict=False) on top of the released SE2; read in train_canvas()
+    p.add_argument("--init", default="", help="start from this run checkpoint (its EMA weights) instead of released SE2")
     return p.parse_args()
 
 
@@ -51,6 +55,9 @@ def main():
     log = open(osp.join(a.out, "log.jsonl"), "a") if rank == 0 else None
     if rank == 0:
         json.dump(vars(a), open(osp.join(a.out, "args.json"), "w"), indent=1)
+
+    if a.canvas:
+        return train_canvas(a, rank, world, lrank, dev, log)
 
     # ---------------- data (tiny: keep on GPU) ----------------
     meta = json.load(open(osp.join(a.data, "meta.json")))
@@ -174,6 +181,115 @@ def main():
             ld = {k: round(v, 5) for k, v in ld.items() if v is not None}
             r = dict(step=step, loss=round(loss.item(), 5), gn=round(gn.item(), 3), lr=opt.param_groups[0]["lr"],
                      sec=round(time.time() - t0, 1), mem_gb=round(torch.cuda.max_memory_allocated() / 2**30, 1), **ld)
+            print(json.dumps(r), flush=True); log.write(json.dumps(r) + "\n"); log.flush()
+    dist.destroy_process_group()
+    if rank == 0:
+        print("TRAIN_DONE", flush=True)
+
+
+def train_canvas(a, rank, world, lrank, dev, log):
+    """Images-that-sound mode: fine-tune SE2 encoder+decoder to reconstruct teacher canvases (grey 256 x 1024).
+    Each sample is a random 256-px-wide window at any horizontal offset (so tile borders are seen in every position);
+    no text conditioning (the text-cond input always gets its null).
+    Optional --init loads a run's EMA weights first. Encoder lr = --lr * --enc_lr_scale; the text-cond MLP is frozen.
+    Eval: L1 (x255) of raw and EMA reconstructions of fixed test-canvas crops at offsets 0/128/384/768; writes
+    vis/rec_*.png, log.jsonl and ckpt_last.pt ({"model", "ema", "step", "args", "hi": None}); prints TRAIN_DONE."""
+    C = torch.load(a.canvas)
+    trc, tec = C["train"].to(dev), C["test"].to(dev)  # uint8 [N, 256, 1024]
+    if rank == 0:
+        print(f"canvas mode: train {tuple(trc.shape)}, test {tuple(tec.shape)}", flush=True)
+
+    def crops(src, idx, off):
+        """256-px-wide windows src[idx, :, off:off+256] -> [len(idx), 3, 256, 256] in [-1, 1] (grey copied to RGB)."""
+        g = torch.stack([src[i, :, o:o + 256] for i, o in zip(idx.tolist(), off.tolist())]).float() / 255
+        return (g[:, None].expand(-1, 3, -1, -1) * 2 - 1).contiguous()
+
+    def batch(B):
+        """Random training batch: (images [B, 3, 256, 256] in [-1, 1], dummy text emb zeros [B, 512],
+        drop = all True so the text conditioning is always the null)."""
+        idx = torch.randint(len(trc), (B,)); off = torch.randint(0, 1024 - 256 + 1, (B,))  # any offset 0..768
+        return crops(trc, idx, off), torch.zeros(B, 512, device=dev), torch.ones(B, dtype=torch.bool, device=dev)
+
+    # fixed eval set: up to 64 evenly spaced test canvases, each cropped at offsets 0, 128, 384 and 768
+    # (128 and 384 straddle the 256-px tile borders, 0 and 768 are the first and last tiles)
+    ev_idx = torch.arange(0, len(tec), max(1, len(tec) // 64))[:64]
+    ev_x = torch.cat([crops(tec, ev_idx, torch.full((len(ev_idx),), o)) for o in (0, 128, 384, 768)])
+
+    model, sargs = build(for_train=True, load_released=True)
+    if a.init:
+        sd = torch.load(a.init, map_location="cpu", weights_only=False)["ema"]
+        # load on every rank; rank 0 also prints the missing / unexpected keys
+        print("init from", a.init, model.load_state_dict(sd, strict=False), flush=True) if rank == 0 else model.load_state_dict(sd, strict=False)
+    model.g1.ddp_rank, model.g1.ddp_world_size = rank, world
+    model.to(dev)
+    import copy
+    ema = copy.deepcopy(model).eval().requires_grad_(False)
+    loss_fn = G1Loss(
+        latent_spherify_mode=sargs.spherify_mode,
+        perceptual_ckpt_path=osp.join(ROOT, "workspace", "pretrained", "lpips"),
+        perceptual_convnext_aug=sargs.perceptual_convnext_aug,
+        perceptual_convnext_loss_type=sargs.perceptual_convnext_loss_type,
+        perceptual_convnext_loss_reduction=sargs.perceptual_convnext_loss_reduction,
+        distance_loss_type=sargs.distance_loss_type, distance_weight=sargs.pix_recon_dist_loss_weight,
+        distance_apply_regime=sargs.pix_recon_dist_apply_regime, perceptual_weight=sargs.pix_recon_perc_loss_weight,
+        latent_consistency_weight=sargs.lat_con_loss_weight, latent_consistency_apply_regime=sargs.lat_con_apply_regime,
+        weight_anchor_loss=sargs.weight_anchor_loss, weight_anchor_cutoff_params=sargs.weight_anchor_cutoff_params,
+        use_score=False, fd_weight=0.0, fd_judge_weight=0.0, ptdtype=torch.bfloat16,
+    ).to(dev)
+    # SE2 parameters split into encoder (lower lr) and everything else in g1 (decoder etc.); text-cond MLP frozen
+    enc_p = [p for n, p in model.g1.named_parameters() if p.requires_grad and n.startswith("encoder.")]
+    dec_p = [p for n, p in model.g1.named_parameters() if p.requires_grad and not n.startswith("encoder.")]
+    for p in model.tc.parameters():
+        p.requires_grad_(False)
+    groups = [dict(params=dec_p, lr=a.lr, base=a.lr), dict(params=enc_p, lr=a.lr * a.enc_lr_scale, base=a.lr * a.enc_lr_scale)]
+    opt = torch.optim.AdamW(groups, betas=(0.9, 0.95), weight_decay=0.0)
+    ddp = DDP(model, device_ids=[lrank], find_unused_parameters=True)
+    autocast = torch.autocast("cuda", dtype=torch.bfloat16)
+
+    def evaluate(step, m, tag):
+        """Reconstruct ev_x with model m (null caption, angle 0); return {"test_rec_l1_255_<tag>": mean |error| x 255}
+        and save the first 8 targets / reconstructions to vis/."""
+        m.eval()
+        with autocast:
+            rec = torch.cat([m.reconstruct(ev_x[i:i + 8]) for i in range(0, len(ev_x), 8)])
+        tgt = ev_x * 0.5 + 0.5  # reconstruct() returns [0, 1]
+        err = (rec.float() - tgt).abs().mean().item() * 255
+        save_image(torch.cat([tgt[:8], rec[:8].float()]), osp.join(a.out, "vis", f"rec_{tag}_{step:06d}.png"), nrow=8, padding=2, pad_value=1)
+        m.train()
+        return {f"test_rec_l1_255_{tag}": err}
+
+    model.train(); t0 = time.time()
+    for step in range(a.steps + 1):
+        if rank == 0 and (step % a.eval_every == 0 or step == a.steps):
+            r = evaluate(step, model, "raw"); r.update(evaluate(step, ema, "ema"))
+            r["step"] = step; print("EVAL", r, flush=True); log.write(json.dumps(r) + "\n"); log.flush()
+        if rank == 0 and step > 0 and (step % a.save_every == 0 or step == a.steps):
+            torch.save({"model": model.state_dict(), "ema": ema.state_dict(), "step": step, "args": vars(a), "hi": None},
+                       osp.join(a.out, "ckpt_last.pt"))
+            print("saved", step, flush=True)
+        dist.barrier()
+        if step == a.steps:
+            break
+        lr_f = min(1.0, (step + 1) / a.warmup)  # linear warm-up, then constant
+        for gr in opt.param_groups:
+            gr["lr"] = gr["base"] * lr_f
+        x, temb, drop = batch(a.bs)
+        model.g1.step_seed = a.seed * 1000003 + step  # per-step seed for SE2's internal noise sampling
+        with autocast:
+            pixels, hs, lat = ddp(x, temb, drop)  # SE2 training forward -> (decoded pixels, hidden states, latents)
+        # SE2's own G1 loss (pixel distance + perceptual + latent consistency, weights from the released config)
+        loss = loss_fn(input=pixels, target=x, epoch=0, step=step, hidden_states=hs, latent_list=lat,
+                       autocast_ctx=autocast, class_labels=None)
+        opt.zero_grad(set_to_none=True); loss.backward()
+        gn = torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
+        if torch.isfinite(gn):  # skip the update on a non-finite gradient
+            opt.step()
+        with torch.no_grad():
+            d = a.ema * min(1.0, (1 + step) / (10 + step))  # EMA decay with warm-up
+            for pe, pm in zip(ema.parameters(), model.parameters()):
+                pe.lerp_(pm.detach(), 1 - d) if pm.requires_grad else pe.copy_(pm)  # frozen params copied as-is
+        if rank == 0 and step % 50 == 0:
+            r = dict(step=step, loss=round(loss.item(), 5), gn=round(gn.item(), 3), sec=round(time.time() - t0, 1))
             print(json.dumps(r), flush=True); log.write(json.dumps(r) + "\n"); log.flush()
     dist.destroy_process_group()
     if rank == 0:
