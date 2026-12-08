@@ -13,15 +13,22 @@
 #   A. CLAP audio embeddings for AudioCaps clips (4 GPUs)      -> data/clap_audiocaps
 #   B. label-checked 25 x <=1000 dataset                        -> data1k
 #   C. DiT training, 4 GPUs, $EPOCHS epochs (default 1)           -> $RUN (default runs/latent1k)
-#   D. final evaluation (1 GPU)                                 -> runs/latent1k/eval
+#   D. final evaluation (1 GPU)                                 -> $RUN/eval
+# env.sh activates the venv and cd's to se2_audio_text (all paths below are relative to it)
 source /fs/gamma-projects/audio/kajayaku/sphere_encoder_2/se2_audio_text/scripts/env.sh
+# a pipeline fails if any command in it fails (not only the last, e.g. tee / grep)
 set -o pipefail
+# RUN / EPOCHS / EVAL_EVERY can be overridden from the environment (e.g. sbatch --export)
 RUN=${RUN:-runs/latent1k}
 EPOCHS=${EPOCHS:-1}
 EVAL_EVERY=${EVAL_EVERY:-10000}
+# END = epoch seconds when the Slurm job will be killed: now + remaining time from squeue (%L),
+# parsed from D-HH:MM:SS, HH:MM:SS or MM:SS
 END=$(( $(date +%s) + $(squeue -j $SLURM_JOB_ID -h -o %L | awk -F'[-:]' '{ if (NF==4) print $1*86400+$2*3600+$3*60+$4; else if (NF==3) print $1*3600+$2*60+$3; else print $1*60+$2 }') ))
 echo "job $SLURM_JOB_ID on $(hostname), ends $(date -d @$END)"; nvidia-smi --query-gpu=name,memory.total --format=csv,noheader
 
+# Stage A: CLAP audio embeddings of all AudioCaps clips, 4 shards in parallel (one per GPU);
+# skipped when the last shard file exists
 if [ ! -f data/clap_audiocaps/audio_3.pt ]; then
   echo "== A: CLAP AudioCaps $(date)"
   for i in 0 1 2 3; do
@@ -32,12 +39,16 @@ if [ ! -f data/clap_audiocaps/audio_3.pt ]; then
   [ -f data/clap_audiocaps/audio_3.pt ] || { echo "stage A failed"; exit 1; }
 fi
 
+# Stage B: build data1k (prep_data1k.py, 14 worker processes); skipped when data1k/meta.json exists
 if [ ! -f data1k/meta.json ]; then
   echo "== B: dataset $(date)"
   python scripts/prep_data1k.py --out data1k --workers 14 2>&1 | grep -v -i warn || { echo "stage B failed"; exit 1; }
 fi
 
+# Stage C: train the latent DiT on 4 GPUs unless train.out already says TRAIN_DONE;
+# train_latent.py resumes from $RUN/ckpt_last.pt when it exists
 if ! grep -q TRAIN_DONE $RUN/train.out 2>/dev/null; then
+  # time budget = remaining job time minus a 2.5 h margin (stage D runs after training)
   HOURS=$(python -c "print(round(($END - $(date +%s)) / 3600 - 2.5, 2))")
   echo "== C: train for up to $HOURS h $(date)"
   mkdir -p $RUN
@@ -45,6 +56,7 @@ if ! grep -q TRAIN_DONE $RUN/train.out 2>/dev/null; then
     2>&1 | grep --line-buffered -v -i warn | tee -a $RUN/train.out
 fi
 
+# Stage D: evaluate the final checkpoint on one GPU (always rerun)
 echo "== D: eval $(date)"
 CUDA_VISIBLE_DEVICES=0 python scripts/eval_latent.py --ckpt $RUN/ckpt_last.pt --out $RUN/eval 2>&1 | grep -v -i warn | tee $RUN/eval.out
 echo "ALL_DONE $(date)"

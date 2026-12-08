@@ -2,6 +2,11 @@
 Run: torchrun --standalone --nproc_per_node 4 scripts/train.py --out runs/<name>
 Losses = released recipe minus the score / FD terms: L1 (low angles) + LPIPS + ConvNeXt perceptual,
 latent consistency (high angles), weight anchor 70-5-soft, noise angles U[0, 90] deg.
+(Loss weights / regimes are taken from the released cfg.json via build(); see G1Loss(...) below.)
+Data: <data>/meta.json, mels.pt [N, 80, T] log-mel, text_emb.pt (CLAP text embeddings), from prep_data*.py.
+Each step: random 768-frame crop of a train clip, +-gain_db gain, mel image in [-1, 1], one random training
+caption (dropped with prob. drop_text). Writes <out>/args.json, log.jsonl, vis/*.png, ckpt_last.pt.
+--canvas switches to train_canvas() (images-that-sound mode).
 """
 import argparse, json, math, os, os.path as osp, random, sys, time
 from contextlib import nullcontext
@@ -18,6 +23,7 @@ from sphere.loss import G1Loss  # noqa
 
 
 def get_args():
+    """Command-line arguments (--bs is per GPU; global batch = bs x number of GPUs)."""
     p = argparse.ArgumentParser()
     p.add_argument("--data", default=f"{ROOT}/data")
     p.add_argument("--out", required=True)
@@ -25,16 +31,16 @@ def get_args():
     p.add_argument("--steps", type=int, default=6000)
     p.add_argument("--bs", type=int, default=16, help="per GPU")
     p.add_argument("--lr", type=float, default=5e-5, help="decoder lr")
-    p.add_argument("--enc_lr_scale", type=float, default=0.1)
+    p.add_argument("--enc_lr_scale", type=float, default=0.1)  # encoder lr = lr * enc_lr_scale
     p.add_argument("--cond_lr", type=float, default=5e-4, help="text-cond MLP lr")
-    p.add_argument("--warmup", type=int, default=300)
-    p.add_argument("--ema", type=float, default=0.999)
-    p.add_argument("--drop_text", type=float, default=0.1)
+    p.add_argument("--warmup", type=int, default=300)  # linear lr warm-up steps
+    p.add_argument("--ema", type=float, default=0.999)  # EMA decay
+    p.add_argument("--drop_text", type=float, default=0.1)  # caption dropout prob. (trains the CFG null)
     p.add_argument("--gain_db", type=float, default=3.0, help="random +-gain augmentation")
     p.add_argument("--eval_every", type=int, default=1000)
     p.add_argument("--save_every", type=int, default=2000)
     p.add_argument("--seed", type=int, default=0)
-    p.add_argument("--act_ckpt", type=int, default=0)
+    p.add_argument("--act_ckpt", type=int, default=0)  # not used in this script
     # --canvas switches main() to train_canvas() (images-that-sound SE2 fine-tune); --data/--classes are then unused
     p.add_argument("--canvas", default="", help="images-that-sound mode: .pt with uint8 'train'/'test' [N,256,1024] canvases")
     # --init: load the checkpoint's "ema" state dict (strict=False) on top of the released SE2; read in train_canvas()
@@ -43,13 +49,14 @@ def get_args():
 
 
 def main():
+    """DDP fine-tuning of TextSE2 (encoder + decoder + text MLP) on mel images; see module docstring."""
     a = get_args()
     dist.init_process_group("nccl")
     rank, world = dist.get_rank(), dist.get_world_size()
     lrank = int(os.environ["LOCAL_RANK"])
     torch.cuda.set_device(lrank)
     dev = torch.device("cuda", lrank)
-    torch.manual_seed(a.seed + rank); random.seed(a.seed + rank)
+    torch.manual_seed(a.seed + rank); random.seed(a.seed + rank)  # different crops / captions per rank
     torch.backends.cuda.matmul.allow_tf32 = True; torch.backends.cudnn.allow_tf32 = True
     os.makedirs(osp.join(a.out, "vis"), exist_ok=True)
     log = open(osp.join(a.out, "log.jsonl"), "a") if rank == 0 else None
@@ -62,27 +69,32 @@ def main():
     # ---------------- data (tiny: keep on GPU) ----------------
     meta = json.load(open(osp.join(a.data, "meta.json")))
     hi = meta["hi"]
-    mels = torch.load(osp.join(a.data, "mels.pt")).float()
+    mels = torch.load(osp.join(a.data, "mels.pt")).float()  # [N, 80, T] natural-log mel
     te = torch.load(osp.join(a.data, "text_emb.pt"))
-    t2i = {t: i for i, t in enumerate(te["texts"])}
-    temb_all = te["emb"].to(dev)
+    t2i = {t: i for i, t in enumerate(te["texts"])}  # caption text -> row of te['emb']
+    temb_all = te["emb"].to(dev)  # [n_texts, 512] CLAP text embeddings
     keep = set(meta["classes"]) if a.classes == "all" else set(a.classes.split(","))
     tr = [i for i, c in enumerate(meta["clips"]) if c["split"] == "train" and c["cls"] in keep]
     tst = [i for i, c in enumerate(meta["clips"]) if c["split"] == "test" and c["cls"] in keep]
-    tr_mels = mels[tr].to(dev)
-    tr_caps = [[t2i[c] for c in meta["clips"][i]["captions"]] for i in tr]
-    te_mels = mels[tst][..., :FRAMES].to(dev)
+    tr_mels = mels[tr].to(dev)  # full-length train mels
+    tr_caps = [[t2i[c] for c in meta["clips"][i]["captions"]] for i in tr]  # caption indices per train clip
+    te_mels = mels[tst][..., :FRAMES].to(dev)  # test clips: first 768 frames
     classes = sorted(keep)
     if rank == 0:
         print(f"train clips {len(tr)}, test clips {len(tst)}, classes {classes}", flush=True)
 
     def batch(B):
+        """Random batch: (x [B, 3, 256, 256] in [-1, 1], temb [B, 512], drop bool [B]).
+
+        Random 768-frame crop of a random train clip, random gain in [-gain_db, +gain_db] dB, one random training
+        caption per sample, caption dropped with prob. drop_text.
+        """
         idx = torch.randint(len(tr), (B,))
         T = tr_mels.shape[-1]
-        st = torch.randint(0, T - FRAMES + 1, (B,))
+        st = torch.randint(0, T - FRAMES + 1, (B,))  # crop start frame
         m = torch.stack([tr_mels[i, :, s:s + FRAMES] for i, s in zip(idx.tolist(), st.tolist())])
         m = m + (torch.rand(B, 1, 1, device=dev) * 2 - 1) * a.gain_db / DB  # gain in log-magnitude
-        x = to_img(m, hi) * 2 - 1
+        x = to_img(m, hi) * 2 - 1  # to_img clips to [LO, hi]; [0, 1] -> [-1, 1]
         cap = torch.tensor([random.choice(tr_caps[i]) for i in idx.tolist()], device=dev)
         drop = torch.rand(B, device=dev) < a.drop_text
         return x, temb_all[cap], drop
@@ -92,8 +104,9 @@ def main():
     model.g1.ddp_rank, model.g1.ddp_world_size = rank, world
     model.to(dev)
     import copy
-    ema = copy.deepcopy(model).eval().requires_grad_(False)
+    ema = copy.deepcopy(model).eval().requires_grad_(False)  # EMA copy, updated after every step
 
+    # SE2's own G1 loss with the released weights, minus the score / FD terms (use_score=False, fd weights 0)
     loss_fn = G1Loss(
         latent_spherify_mode=sargs.spherify_mode,
         perceptual_ckpt_path=osp.join(ROOT, "workspace", "pretrained", "lpips"),
@@ -112,6 +125,8 @@ def main():
         ptdtype=torch.bfloat16,
     ).to(dev)
 
+    # three lr groups: decoder (and the rest of g1), encoder (lr * enc_lr_scale), text-cond MLP (cond_lr);
+    # 'base' = lr after warm-up
     enc_p = [p for n, p in model.g1.named_parameters() if p.requires_grad and n.startswith("encoder.")]
     dec_p = [p for n, p in model.g1.named_parameters() if p.requires_grad and not n.startswith("encoder.")]
     tc_p = list(model.tc.parameters())
@@ -125,12 +140,17 @@ def main():
     autocast = torch.autocast("cuda", dtype=torch.bfloat16)
 
     # fixed eval inputs
-    ev_prompts = [meta["classes"][c][0] for c in classes] + [meta["unseen"][c] for c in classes]
+    ev_prompts = [meta["classes"][c][0] for c in classes] + [meta["unseen"][c] for c in classes]  # first training caption + unseen caption per class
     ev_temb = temb_all[[t2i[p] for p in ev_prompts]]
     g = torch.Generator(device=dev).manual_seed(123)
-    ev_noise = torch.randn(4 * len(ev_prompts), *model.g1.latent_shape[1:], device=dev, generator=g)
+    ev_noise = torch.randn(4 * len(ev_prompts), *model.g1.latent_shape[1:], device=dev, generator=g)  # fixed noise: 4 samples per prompt
 
     def evaluate(step, m, tag):
+        """Rank-0 eval of model m: angle-0 reconstruction of the test mels and 2-step generation of the eval prompts.
+
+        Returns {"test_rec_mel_err_db_<tag>": mean |mel error| in dB}; saves vis/rec_<tag>_<step>.png (first 10
+        test images over their reconstructions) and vis/gen_<tag>_<step>.png.
+        """
         m.eval()
         with autocast:
             x = to_img(te_mels, hi)
@@ -158,26 +178,26 @@ def main():
         if step == a.steps:
             break
 
-        lr_f = min(1.0, (step + 1) / a.warmup)
+        lr_f = min(1.0, (step + 1) / a.warmup)  # linear warm-up, then constant
         for gr in opt.param_groups:
             gr["lr"] = gr["base"] * lr_f
         x, temb, drop = batch(a.bs)
-        model.g1.step_seed = a.seed * 1000003 + step
+        model.g1.step_seed = a.seed * 1000003 + step  # per-step seed for SE2's internal noise sampling
         with autocast:
-            pixels, hs, lat = ddp(x, temb, drop)
+            pixels, hs, lat = ddp(x, temb, drop)  # TextSE2.forward -> (decoded pixels, hidden states, latents)
         loss = loss_fn(input=pixels, target=x, epoch=0, step=step, hidden_states=hs, latent_list=lat,
                        autocast_ctx=autocast, class_labels=None)
         opt.zero_grad(set_to_none=True)
         loss.backward()
         gn = torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
-        if torch.isfinite(gn):
+        if torch.isfinite(gn):  # skip the update on a non-finite gradient
             opt.step()
         with torch.no_grad():
-            d = a.ema * min(1.0, (1 + step) / (10 + step))
+            d = a.ema * min(1.0, (1 + step) / (10 + step))  # EMA decay with warm-up
             for pe, pm in zip(ema.parameters(), model.parameters()):
-                pe.lerp_(pm.detach(), 1 - d) if pm.requires_grad else pe.copy_(pm)
+                pe.lerp_(pm.detach(), 1 - d) if pm.requires_grad else pe.copy_(pm)  # frozen params copied as-is
         if rank == 0 and step % 50 == 0:
-            ld = {k: (float(v) if torch.is_tensor(v) and v.numel() == 1 else None) for k, v in loss_fn.log_dict.items()}
+            ld = {k: (float(v) if torch.is_tensor(v) and v.numel() == 1 else None) for k, v in loss_fn.log_dict.items()}  # scalar loss terms from G1Loss
             ld = {k: round(v, 5) for k, v in ld.items() if v is not None}
             r = dict(step=step, loss=round(loss.item(), 5), gn=round(gn.item(), 3), lr=opt.param_groups[0]["lr"],
                      sec=round(time.time() - t0, 1), mem_gb=round(torch.cuda.max_memory_allocated() / 2**30, 1), **ld)

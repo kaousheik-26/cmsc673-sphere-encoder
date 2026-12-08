@@ -1,6 +1,9 @@
 """CLAP audio embeddings for every downloaded AudioSet-strong clip (train + eval dirs), one shard per GPU.
 Also writes CLAP text embeddings for every AudioSet label name (shard 0).
-Usage: python clap_embed_all.py --shard i --nshard 4 --out data/clap_all"""
+With --src audiocaps it embeds the AudioCaps wavs instead (dir field = "audiocaps"; no label file).
+Usage: python clap_embed_all.py --shard i --nshard 4 --out data/clap_all
+Output <out>/audio_<shard>.pt: ids (file name without .wav), dir, dur (s), rms, emb [N, 512] unit-norm fp32.
+<out>/labels.pt: mids, names, emb [n_labels, 512] for the text "the sound of <name lower-case>"."""
 import argparse, os, os.path as osp
 import numpy as np, pandas as pd, soundfile as sf, torch, torch.nn.functional as F
 from scipy.signal import resample_poly
@@ -11,6 +14,10 @@ D = "/fs/gamma-projects/audio/audio_datasets/audioset_strong"
 
 
 def load(path):
+    """wav path -> (48 kHz mono float32 audio of exactly 10 s, original duration s, RMS), for CLAP.
+
+    Uses the first 10 s, zero-pads shorter clips; audio is None if unreadable or shorter than 1 s.
+    """
     try:
         w, sr = sf.read(path, dtype="float32", always_2d=True)
     except Exception:
@@ -25,6 +32,7 @@ def load(path):
 
 
 def main():
+    """Embed this shard's files (every nshard-th file) with CLAP (fp16) and save the shard."""
     ap = argparse.ArgumentParser()
     ap.add_argument("--shard", type=int, required=True)
     ap.add_argument("--nshard", type=int, default=4)
@@ -42,13 +50,13 @@ def main():
                  if f.endswith(".wav")]
     if a.limit:
         files = files[:a.limit]
-    files = files[a.shard::a.nshard]
+    files = files[a.shard::a.nshard]  # this shard's files (after --limit)
     dev = "cuda"
-    clap = ClapModel.from_pretrained("laion/clap-htsat-unfused").to(dev).eval().half()
+    clap = ClapModel.from_pretrained("laion/clap-htsat-unfused").to(dev).eval().half()  # fp16 for speed
     proc = ClapProcessor.from_pretrained("laion/clap-htsat-unfused")
 
     if a.shard == 0 and a.src == "audioset_strong":
-        names = pd.read_csv(f"{D}/mid_to_display_name.tsv", sep="\t", header=None)
+        names = pd.read_csv(f"{D}/mid_to_display_name.tsv", sep="\t", header=None)  # columns: mid, display name
         texts = [f"the sound of {n.lower()}" for n in names[1]]
         with torch.no_grad():
             t = proc(text=texts, return_tensors="pt", padding=True).to(dev)
@@ -57,7 +65,7 @@ def main():
 
     ids, split, durs, rmss, embs = [], [], [], [], []
     B = 64
-    pool = ThreadPoolExecutor(12)
+    pool = ThreadPoolExecutor(12)  # parallel wav loading / resampling
     for i in range(0, len(files), B):
         chunk = files[i:i + B]
         res = list(pool.map(lambda p: load(p[0]), chunk))
@@ -66,7 +74,7 @@ def main():
             continue
         with torch.no_grad():
             inp = proc(audio=[r[0] for _, r in ok], sampling_rate=48000, return_tensors="pt").to(dev)
-            inp = {k: (v.half() if v.is_floating_point() else v) for k, v in inp.items()}
+            inp = {k: (v.half() if v.is_floating_point() else v) for k, v in inp.items()}  # match the fp16 model
             e = clap.get_audio_features(**inp); e = F.normalize(getattr(e, "pooler_output", e).float(), dim=-1)
         embs.append(e.cpu())
         for (c, r) in ok:

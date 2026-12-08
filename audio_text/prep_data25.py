@@ -7,7 +7,9 @@ A clip is kept for class C only if
     to fill classes that are short), i.e. the audio actually sounds like the label.
 Per class: 10 held-out test clips, then up to 100 train clips.
 Needs data/pool_cov5.0_r20.csv (scripts/class_pool.py 5 20) and data/clap_all (scripts/clap_embed_all.py).
-Writes <out>/meta.json, mels.pt, text_emb.pt, wav/."""
+Writes <out>/meta.json, mels.pt, text_emb.pt, wav/.
+mels.pt: fp16 [N, 80, 861] natural-log mel of the first 10 s (22.05 kHz mono, also written to wav/).
+Relative paths (data/...) are resolved against the working directory (env.sh cd's to se2_audio_text)."""
 import argparse, json, os, os.path as osp, random, sys
 import numpy as np, pandas as pd, soundfile as sf, torch
 from scipy.signal import resample_poly
@@ -15,7 +17,7 @@ from scipy.signal import resample_poly
 sys.path.insert(0, osp.dirname(__file__))
 from audiomel import SR, mel_spectrogram, LO  # noqa
 
-D = "/fs/gamma-projects/audio/audio_datasets/audioset_strong"
+D = "/fs/gamma-projects/audio/audio_datasets/audioset_strong"  # AudioSet strong-label release + local clips
 # name: (mids, 3 training captions, 1 unseen caption)
 CLASSES = {
     "male_speech": (["/m/05zppz"], ["a man speaking", "a male voice talking", "a man giving a speech"], "a guy talking into a microphone"),
@@ -47,23 +49,24 @@ CLASSES = {
 
 
 def main():
+    """Select clips per class (see module docstring) and write the dataset to --out."""
     ap = argparse.ArgumentParser()
     ap.add_argument("--out", required=True)
     ap.add_argument("--n_train", type=int, default=100)
     ap.add_argument("--n_test", type=int, default=10)
     a = ap.parse_args()
     os.makedirs(osp.join(a.out, "wav"), exist_ok=True)
-    pool = pd.read_csv("data/pool_cov5.0_r20.csv")
+    pool = pd.read_csv("data/pool_cov5.0_r20.csv")  # class_pool.py 5 20 output: class covers >= 5 s, CLAP rank <= 20, no speech/music-type label > 3 s
     # coverage of every label per clip (both tsvs) for the exclusivity check
     covs = []
     for d, tsv in [("audio_clips_train", "audioset_train_strong.tsv"), ("audio_clips", "audioset_eval_strong.tsv")]:
         df = pd.read_csv(f"{D}/{tsv}", sep="\t"); df["dur"] = df.end_time_seconds - df.start_time_seconds
         c = df.groupby(["segment_id", "label"]).dur.sum().clip(upper=10).reset_index(); c["dir"] = d; covs.append(c)
     cov = pd.concat(covs)
-    labels_of = cov.groupby(["dir", "segment_id"]).label.apply(list).to_dict()
-    sel_mids = {m: k for k, (ms, _, _) in CLASSES.items() for m in ms}
-    big = cov[cov.label.isin(sel_mids) & (cov.dur >= 3)]
-    classes_of = big.assign(c=big.label.map(sel_mids)).groupby(["dir", "segment_id"]).c.apply(set).to_dict()
+    labels_of = cov.groupby(["dir", "segment_id"]).label.apply(list).to_dict()  # (dir, clip) -> all its labels
+    sel_mids = {m: k for k, (ms, _, _) in CLASSES.items() for m in ms}  # mid -> selected class name
+    big = cov[cov.label.isin(sel_mids) & (cov.dur >= 3)]  # selected-class labels covering >= 3 s
+    classes_of = big.assign(c=big.label.map(sel_mids)).groupby(["dir", "segment_id"]).c.apply(set).to_dict()  # (dir, clip) -> set of selected classes covering >= 3 s
 
     rng = random.Random(0)
     used, meta, mels, report = set(), [], [], {}
@@ -71,9 +74,9 @@ def main():
     order = sorted(CLASSES, key=lambda k: pool[pool.label.isin(CLASSES[k][0])].segment_id.nunique())
     for cname in order:
         mids, caps, _ = CLASSES[cname]
-        p = pool[pool.label.isin(mids)].sort_values("r").drop_duplicates(["dir", "segment_id"])
-        p = p[[classes_of.get((d, s), {cname}) <= {cname} for d, s in zip(p.dir, p.segment_id)]]
-        tiers = [p[p.r <= 10], p[p.r > 10]]
+        p = pool[pool.label.isin(mids)].sort_values("r").drop_duplicates(["dir", "segment_id"])  # one row per clip (best CLAP rank among the class mids)
+        p = p[[classes_of.get((d, s), {cname}) <= {cname} for d, s in zip(p.dir, p.segment_id)]]  # no other selected class >= 3 s
+        tiers = [p[p.r <= 10], p[p.r > 10]]  # CLAP rank <= 10 first, then 11-20 to fill
         cands = []
         for t in tiers:
             t = list(zip(t.dir, t.segment_id)); rng.shuffle(t); cands += t
@@ -83,13 +86,13 @@ def main():
                 continue
             w, sr = sf.read(f"{D}/{d}/{sid}.wav", dtype="float32", always_2d=True)
             w = w.mean(1)
-            if len(w) < 10 * sr or np.sqrt((w ** 2).mean()) < 1e-3:
+            if len(w) < 10 * sr or np.sqrt((w ** 2).mean()) < 1e-3:  # too short / near-silent
                 continue
             w = resample_poly(w[:10 * sr], SR, sr).astype(np.float32)
-            w = np.clip(w / max(1.0, np.abs(w).max()), -1, 1)
+            w = np.clip(w / max(1.0, np.abs(w).max()), -1, 1)  # only scaled down if it would clip
             mels.append(mel_spectrogram(torch.from_numpy(w)[None])[0])
             sf.write(osp.join(a.out, "wav", f"{sid}.wav"), w, SR, subtype="PCM_16")
-            split = "test" if len(picked) < a.n_test else "train"
+            split = "test" if len(picked) < a.n_test else "train"  # first n_test picks of a class are test
             picked.append(sid); used.add(sid)
             row = p[(p.dir == d) & (p.segment_id == sid)].iloc[0]
             meta.append(dict(id=sid, dir=d, cls=cname, split=split, captions=caps,
@@ -101,7 +104,7 @@ def main():
         print(f"{cname:20s} train {ntr:3d} test {min(len(picked), a.n_test):2d}  (candidates {len(cands)})", flush=True)
 
     mels = torch.stack(mels)
-    hi = 1.5
+    hi = 1.5  # same fixed global top as prep_data.py
     print("mels", mels.shape, "max", mels.max().item(), "99.9pct", torch.quantile(mels[::7].flatten()[::50].float(), 0.999).item())
     torch.save(mels.half(), osp.join(a.out, "mels.pt"))
     from transformers import ClapModel, ClapProcessor

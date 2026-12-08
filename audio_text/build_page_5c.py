@@ -1,4 +1,9 @@
-"""Build the results page for a run: page/<run>/index.html + copied media. Prints the files map as JSON."""
+"""Build the results page for a run on the first 5-class data/ set: page/<run>/index.html + copied media.
+Usage: python build_page_5c.py [run (default text5c_6k)]. Older single-eval-dir version of build_page.py; class
+names and much of the prose (5 classes, 100 clips, 2 steps / no CFG, 6,000 steps, 68 min) are fixed text.
+Media are copied unchanged (wav stays wav). Writes page/<run>/files.json (served path -> path relative to ROOT)
+and prints the number of media files.
+"""
 import json, os, os.path as osp, shutil, sys
 
 ROOT = "/fs/gamma-projects/audio/kajayaku/sphere_encoder_2/se2_audio_text"
@@ -7,15 +12,16 @@ ev = f"{ROOT}/runs/{run}/eval"
 out = f"{ROOT}/page/{run}"
 os.makedirs(f"{out}/a", exist_ok=True); os.makedirs(f"{out}/i", exist_ok=True)
 r = json.load(open(f"{ev}/metrics.json"))
-meta = json.load(open(f"{ROOT}/data/meta.json"))
+meta = json.load(open(f"{ROOT}/data/meta.json"))  # (not used below)
 log = [json.loads(l) for l in open(f"{ROOT}/runs/{run}/log.jsonl")]
-evals = [l for l in log if "test_rec_mel_err_db_raw" in l]
+evals = [l for l in log if "test_rec_mel_err_db_raw" in l]  # periodic EVAL lines of train.py
 
 NAMES = {"chainsaw": "Chainsaw", "church_bell": "Church bell", "helicopter": "Helicopter", "rain": "Rain", "siren": "Civil defense siren"}
-files = {}
+files = {}  # served path (a/..., i/...) -> source path relative to ROOT
 
 
 def media(src, kind):
+    """Copy src to page/<run>/<kind>/<basename>, record it in `files`, return the page-relative path."""
     name = osp.basename(src)
     dst = f"{kind}/{name}"
     shutil.copy(src, f"{out}/{dst}")
@@ -24,12 +30,13 @@ def media(src, kind):
 
 
 def pct(x):
+    """Fraction -> whole-number percent string."""
     return f"{100 * x:.0f}%"
 
 
 rec = r["recon"]
 main = next(g for g in r["generation"] if (g["steps"], g["cfg_deg"]) == (r["main_setting"]["steps"], r["main_setting"]["cfg_deg"]))
-best = max(r["generation"], key=lambda g: g["clap_acc_train_caption"] + g["clap_acc_unseen_caption"])
+best = max(r["generation"], key=lambda g: g["clap_acc_train_caption"] + g["clap_acc_unseen_caption"])  # setting with the highest train + unseen CLAP accuracy
 ref = r["clap_acc_reference"]
 
 # ---------- generation cards ----------
@@ -66,6 +73,7 @@ sampler_rows = "".join(
     for g in r["generation"])
 curve_rows = "".join(f'<tr><td>{e["step"]:,}</td><td>{e["test_rec_mel_err_db_raw"]:.2f}</td><td>{e["test_rec_mel_err_db_ema"]:.2f}</td></tr>' for e in evals)
 
+# The whole page as one f-string (literal CSS braces are doubled).
 html = f'''<title>SE2 Text-to-Audio</title>
 <meta name="claude:viewport-fit-sides" content="cover">
 <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>

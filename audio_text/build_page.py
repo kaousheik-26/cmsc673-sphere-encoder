@@ -1,10 +1,16 @@
-"""Build the results page for a run: page/<run>/index.html + copied media. Prints the files map as JSON."""
+"""Build the results page for a train.py run (evaluated with evaluate.py): page/<run>/index.html + media.
+Usage: python build_page.py [run (default text5c_6k)] [generation eval dir name under runs/<run>/ (default eval)]
+Metrics come from runs/<run>/eval/metrics.json; sampler-grid rows missing there and the sample media come from
+the second eval dir. Wavs are converted to mp3 (a/), pictures copied (i/). Writes page/<run>/files.json
+(served path -> path relative to ROOT) and prints the number of media files.
+Much of the prose in the page (findings, setup) is fixed text written for one particular run.
+"""
 import json, os, os.path as osp, shutil, sys
 import soundfile as sf
 
 ROOT = "/fs/gamma-projects/audio/kajayaku/sphere_encoder_2/se2_audio_text"
 run = sys.argv[1] if len(sys.argv) > 1 else "text5c_6k"
-ev = f"{ROOT}/runs/{run}/eval"
+ev = f"{ROOT}/runs/{run}/eval"  # eval dir for reconstruction / reference metrics
 gev = f"{ROOT}/runs/{run}/" + (sys.argv[2] if len(sys.argv) > 2 else "eval")  # eval dir whose main setting provides the samples
 out = f"{ROOT}/page/{run}"
 os.makedirs(f"{out}/a", exist_ok=True); os.makedirs(f"{out}/i", exist_ok=True)
@@ -13,16 +19,17 @@ args = json.load(open(f"{ROOT}/runs/{run}/args.json"))
 DATA = args.get("data", f"{ROOT}/data")
 meta = json.load(open(f"{DATA}/meta.json"))
 log = [json.loads(l) for l in open(f"{ROOT}/runs/{run}/log.jsonl")]
-NC = len(r["classes"]); NTR = sum(c["split"] == "train" for c in meta["clips"]); NTS = sum(c["split"] == "test" for c in meta["clips"])
-TRAIN_MIN = round(log[-1]["sec"] / 60) if "sec" in log[-1] else round(max(l.get("sec", 0) for l in log) / 60)
+NC = len(r["classes"]); NTR = sum(c["split"] == "train" for c in meta["clips"]); NTS = sum(c["split"] == "test" for c in meta["clips"])  # number of classes, train clips, test clips
+TRAIN_MIN = round(log[-1]["sec"] / 60) if "sec" in log[-1] else round(max(l.get("sec", 0) for l in log) / 60)  # (not used below)
 NSTEPS = r.get("train_step", args["steps"])
-evals = [l for l in log if "test_rec_mel_err_db_raw" in l]
+evals = [l for l in log if "test_rec_mel_err_db_raw" in l]  # periodic EVAL lines of train.py
 
 NAMES = {c: c.replace("_", " ").capitalize() for c in r["classes"]}
-files = {}
+files = {}  # served path (a/..., i/...) -> source path relative to ROOT
 
 
 def media(src, kind):
+    """Copy src into page/<run>/<kind>/ (kind 'a': wav converted to mp3, 'i': image copied); return the page-relative path."""
     name = osp.basename(src)
     if kind == "a":  # wav -> mp3 to keep the page small
         name = name[:-4] + ".mp3"
@@ -37,17 +44,18 @@ def media(src, kind):
 
 
 def pct(x):
+    """Fraction -> whole-number percent string."""
     return f"{100 * x:.0f}%"
 
 
 rec = r["recon"]
 gr = json.load(open(f"{gev}/metrics.json"))
-seen = {(g["steps"], g["cfg_deg"]) for g in r["generation"]}
+seen = {(g["steps"], g["cfg_deg"]) for g in r["generation"]}  # merge grid rows of both eval dirs, sorted by (steps, cfg)
 r["generation"] = sorted(r["generation"] + [g for g in gr["generation"] if (g["steps"], g["cfg_deg"]) not in seen],
                          key=lambda g: (g["steps"], g["cfg_deg"]))
 MS = (gr["main_setting"]["steps"], gr["main_setting"]["cfg_deg"])
 main = next(g for g in r["generation"] if (g["steps"], g["cfg_deg"]) == MS)
-best = max(r["generation"], key=lambda g: g["clap_acc_train_caption"] + g["clap_acc_unseen_caption"])
+best = max(r["generation"], key=lambda g: g["clap_acc_train_caption"] + g["clap_acc_unseen_caption"])  # setting with the highest train + unseen CLAP accuracy
 ref = r["clap_acc_reference"]
 
 # ---------- generation cards ----------
@@ -59,7 +67,7 @@ for c in r["classes"]:
         img = media(f"{gev}/img/gen_{c}_{kind}.png", "i")
         auds = "".join(
             f'<div class="aud"><span class="n">{j + 1}</span><audio controls preload="none" src="{media(f"{gev}/wav/gen_{c}_{kind}_{j}.wav", "a")}"></audio></div>'
-            for j in range(3))
+            for j in range(3))  # 3 wavs per prompt (evaluate.py --save_wav_n default)
         cols.append(f'''<div class="gcol"><p class="kind">{label}</p><p class="prompt">&ldquo;{caps[(c, kind)]}&rdquo;</p>
 <img src="{img}" alt="Four generated mel spectrograms for: {caps[(c, kind)]}" loading="lazy"><div class="auds">{auds}</div></div>''')
     acc = main["clap_acc_per_class_train_caption"][c]
@@ -85,7 +93,7 @@ sampler_rows = "".join(
 curve_rows = "".join(f'<tr><td>{e["step"]:,}</td><td>{e["test_rec_mel_err_db_raw"]:.2f}</td><td>{e["test_rec_mel_err_db_ema"]:.2f}</td></tr>' for e in evals)
 
 # ---------- label check of the first (5-class) dataset ----------
-check_html = ""
+check_html = ""  # optional section, only if data/verify_old.csv (verify_labels.py --out) exists
 if osp.exists(f"{ROOT}/data/verify_old.csv"):
     import pandas as pd
     v = pd.read_csv(f"{ROOT}/data/verify_old.csv")
@@ -100,6 +108,7 @@ if osp.exists(f"{ROOT}/data/verify_old.csv"):
   <ul class="find">{ex}</ul>
 </section>'''
 
+# The whole page as one f-string (literal CSS braces are doubled).
 html = f'''<title>SE2 Text-to-Audio</title>
 <meta name="claude:viewport-fit-sides" content="cover">
 <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
