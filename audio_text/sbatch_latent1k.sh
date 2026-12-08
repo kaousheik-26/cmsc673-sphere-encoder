@@ -10,6 +10,7 @@
 #SBATCH -o /fs/gamma-projects/audio/kajayaku/sphere_encoder_2/se2_audio_text/logs/latent1k_%j.log
 # Text-conditioned flow DiT in the latent space of a frozen SE2 (25 classes, up to 1000 clips each).
 # Stages are skipped when their output exists, so resubmitting this script resumes.
+# Usage: sbatch scripts/sbatch_latent1k.sh   or   sbatch --export=ALL,RUN=runs/latent1k_e100,EPOCHS=100 scripts/sbatch_latent1k.sh
 #   A. CLAP audio embeddings for AudioCaps clips (4 GPUs)      -> data/clap_audiocaps
 #   B. label-checked 25 x <=1000 dataset                        -> data1k
 #   C. DiT training, 4 GPUs, $EPOCHS epochs (default 1)           -> $RUN (default runs/latent1k)

@@ -9,6 +9,7 @@
 #SBATCH -c 15
 #SBATCH -o /fs/gamma-projects/audio/kajayaku/sphere_encoder_2/se2_audio_text/logs/its_%j.log
 # 'Images that sound' with SE2. Stages skip when done; resubmit to resume.
+# Needs data15 and runs/ev15_ae (sbatch_events15.sh) for the zero-shot stage. Usage: sbatch scripts/sbatch_its.sh
 #  1. teacher data (SD1.5 + Auffusion, Chen et al.), 4 shards     -> its_data
 #  2. zero-shot SE2 (released image SE2 + event audio SE2)        -> runs/its_zeroshot   (GPU 0, in parallel with 3)
 #  3. distillation data: top half per pair, frozen released SE2   -> its_distill_data

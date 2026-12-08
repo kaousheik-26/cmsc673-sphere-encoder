@@ -12,7 +12,7 @@ Metrics per sample (image = grey canvas minus the last 32 px, audio = Auffusion 
   14-way CLAP accuracy (same for sound), both-correct rate (one canvas right for both senses),
   FD-CLAP / FD-CLIP: Frechet distance between the set's CLAP-audio / CLIP-image embeddings and the teacher's.
 Pairs: 14 seen (painting prompt + first sound prompt) + 14 held-out (unused image prompt + unused sound prompt).
-python its_eval2.py --run runs/its_distill --out runs/its_eval2/base [--teacher]
+Usage: python scripts/its_eval2.py --run runs/its_distill --out runs/its_eval2/base [--teacher] [--configs joint:3,dual:3:5]
 The teacher's embeddings are cached in --teacher_npz (computed when missing or with --teacher); FD needs them.
 Best-of-n: per pair, the sample with the best CLIP rank + CLAP rank, chosen with the same models that score it
 (an optimistic number). Writes <out>/metrics.json and, per config, one held-out sample per class (seam-fixed) to img/, wav/."""

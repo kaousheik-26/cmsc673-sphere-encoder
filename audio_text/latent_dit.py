@@ -6,6 +6,9 @@ replaces the caption for classifier-free guidance.
 Sampling: Euler from t = 1 to 0 on the same shifted schedule, CFG on v.
 x0 is the spherified SE2 latent, normalised per channel with dataset statistics (mu, sd); to decode:
 z = SE2.f(x * sd + mu) -> frozen SE2 decoder at angle 0.
+Usage (library, imported by train_latent.py / eval_latent.py / its_distill.py):
+  from latent_dit import LatentDiT, fm_loss, sample
+  loss = fm_loss(model, x0, temb, drop); x0_hat = sample(model, temb, steps=50, cfg=3.0)
 """
 import math
 

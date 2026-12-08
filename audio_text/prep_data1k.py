@@ -8,7 +8,8 @@ Train candidates per class, in order of preference:
      CLAP ranks that class within its top 10 of all 456 AudioSet labels.
 A YouTube video is used at most once overall and never if it is in the test set.
 Writes <out>/meta.json, mels.pt [N,80,861] fp16, text_emb.pt, wav/ (test clips only, symlinks to data25).
-Needs data/clap_all (AudioSet-strong CLAP), data/clap_audiocaps (AudioCaps CLAP), data/pool_cov5.0_r20.csv."""
+Needs data/clap_all (AudioSet-strong CLAP), data/clap_audiocaps (AudioCaps CLAP), data/pool_cov5.0_r20.csv.
+Usage: python scripts/prep_data1k.py --out data1k --workers 14   (stage B of sbatch_latent1k.sh)"""
 import argparse, glob, json, os, os.path as osp, random, re, sys
 from multiprocessing import Pool
 

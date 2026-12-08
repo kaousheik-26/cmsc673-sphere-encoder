@@ -1,7 +1,8 @@
 """CLAP audio embeddings for every downloaded AudioSet-strong clip (train + eval dirs), one shard per GPU.
 Also writes CLAP text embeddings for every AudioSet label name (shard 0).
 With --src audiocaps it embeds the AudioCaps wavs instead (dir field = "audiocaps"; no label file).
-Usage: python clap_embed_all.py --shard i --nshard 4 --out data/clap_all
+Usage: python scripts/clap_embed_all.py --shard 0 --nshard 4 --out data/clap_all   (one process per GPU, shards 0..3;
+       see run_clap_all.sh; add --src audiocaps --out data/clap_audiocaps for AudioCaps, --limit N for a smoke test)
 Output <out>/audio_<shard>.pt: ids (file name without .wav), dir, dur (s), rms, emb [N, 512] unit-norm fp32.
 <out>/labels.pt: mids, names, emb [n_labels, 512] for the text "the sound of <name lower-case>"."""
 import argparse, os, os.path as osp

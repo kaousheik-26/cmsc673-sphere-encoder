@@ -4,9 +4,10 @@ Canvas 256 x 1024 (Auffusion log-mel, grey) -> four 256 x 256 tiles -> frozen SE
 (1,024 tokens, 16 x 64 grid). Conditioning: concat(CLAP text of the sound prompt, CLIP text of the image prompt),
 each half replaced by its own learned null with prob. --drop (for CFG). Sampling: Euler + CFG -> 4 tiles -> frozen SE2
 decoder -> canvas -> Auffusion HiFi-GAN -> 16 kHz audio; the canvas itself is the picture.
-  prep : python its_distill.py prep  --teacher its_data --keep 0.5   (top half of each train pair by CLIP + CLAP rank)
-  train: torchrun --nproc_per_node 4 its_distill.py train --out runs/its_distill
-  eval : python its_distill.py eval --out runs/its_distill
+Usage (from se2_audio_text; see sbatch_its.sh / sbatch_its2.sh):
+  prep : python scripts/its_distill.py prep  --teacher its_data --keep 0.5   (top half of each train pair by CLIP + CLAP rank)
+  train: torchrun --nproc_per_node 4 scripts/its_distill.py train --out runs/its_distill
+  eval : python scripts/its_distill.py eval --out runs/its_distill
 Files: <data>/distill.pt = {lat: fp16 [N, 1024, 384] frozen-SE2 latents of the kept canvases, ea / ei: [N, 512]
 L2-normalised CLAP / CLIP text embeddings, rows: kept teacher score rows, ae: which SE2, recon_err_*}.
 Train writes <out>/ckpt_last.pt (model, ema, opt, step, args) and log.jsonl; eval writes <out>/eval/{metrics.json, img, wav}.

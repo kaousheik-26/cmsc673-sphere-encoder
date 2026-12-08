@@ -7,6 +7,11 @@ model is exactly the released model run with the null class. A learned `null` ve
 for dropped captions (classifier-free guidance).
 The text embedding is a 512-d CLAP (laion/clap-htsat-unfused) text embedding, precomputed by the prep_data* scripts.
 The SE2 class input y is always the null class id (g1.num_classes); only cond_embed carries the text.
+Needs the SE2 code (SE2_REPO, `sphere` package) and the released checkpoint (RELEASED). Writes nothing.
+Usage (library, imported by train.py / evaluate.py / others):
+  from textse2 import build, load_run
+  model, se2_args = build(for_train=True)                 # released SE2 + fresh text conditioning
+  model, ckpt = load_run("runs/text25c_20k/ckpt_last.pt")  # a trained run (EMA weights) + its checkpoint dict
 """
 import argparse, json, os, os.path as osp, sys
 

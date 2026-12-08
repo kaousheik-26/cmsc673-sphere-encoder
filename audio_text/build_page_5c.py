@@ -1,5 +1,5 @@
 """Build the results page for a run on the first 5-class data/ set: page/<run>/index.html + copied media.
-Usage: python build_page_5c.py [run (default text5c_6k)]. Older single-eval-dir version of build_page.py; class
+Usage: python scripts/build_page_5c.py [run (default text5c_6k)], e.g. python scripts/build_page_5c.py text5c_6k. Older single-eval-dir version of build_page.py; class
 names and much of the prose (5 classes, 100 clips, 2 steps / no CFG, 6,000 steps, 68 min) are fixed text.
 Media are copied unchanged (wav stays wav). Writes page/<run>/files.json (served path -> path relative to ROOT)
 and prints the number of media files.

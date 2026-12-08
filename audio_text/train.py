@@ -1,5 +1,7 @@
 """Fine-tune SE2 (released large fd-lite 256px) on AudioSet mel images with CLAP text conditioning.
-Run: torchrun --standalone --nproc_per_node 4 scripts/train.py --out runs/<name>
+Usage: torchrun --standalone --nproc_per_node 4 scripts/train.py --out runs/<name> [--data data25 --steps 20000]
+       e.g. torchrun --standalone --nproc_per_node 4 scripts/train.py --data data25 --out runs/text25c_20k --steps 20000
+       (or: bash scripts/run_train.sh <name> 4 --data data25 --steps 20000)
 Losses = released recipe minus the score / FD terms: L1 (low angles) + LPIPS + ConvNeXt perceptual,
 latent consistency (high angles), weight anchor 70-5-soft, noise angles U[0, 90] deg.
 (Loss weights / regimes are taken from the released cfg.json via build(); see G1Loss(...) below.)

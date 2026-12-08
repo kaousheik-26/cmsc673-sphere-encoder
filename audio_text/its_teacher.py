@@ -6,7 +6,8 @@ audio weight 0.5; the image model joins from step 10. Canvas -> Auffusion VAE ->
 image vs the image prompt, CLAP (laion/clap-htsat-unfused) of the audio vs the sound prompt, as in their evaluator.
 Writes <out>/<pair>/<k>.png (spectrogram canvas, grey uint8 256x1024), <k>.wav and <out>/scores_<shard>.jsonl.
 <pair> = pair%03d, the index in its_pairs.pair_list() (train pairs then test pairs). Jobs can be split over GPUs with
---shard/--nshard; samples already listed in scores_<shard>.jsonl are skipped, so a rerun resumes."""
+--shard/--nshard; samples already listed in scores_<shard>.jsonl are skipped, so a rerun resumes.
+Usage: python scripts/its_teacher.py --out its_data --shard 0 --nshard 4   (one process per GPU; see sbatch_its.sh)"""
 import argparse, json, os, os.path as osp, sys
 
 import numpy as np, soundfile as sf, torch, torch.nn.functional as F

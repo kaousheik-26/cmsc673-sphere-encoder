@@ -5,7 +5,7 @@ For each run: n samples per class from the training caption and the unseen capti
   FAD-CLAP     Frechet distance between CLAP-audio embeddings of the generated set and of real training clips
                (lower = closer to real audio; real held-out test clips give the floor)
 References: real test clips, and the same clips encoded+decoded by each frozen SE2 (reconstruction ceiling).
-python ev_metrics.py --out runs/ev_metrics
+Usage: python scripts/ev_metrics.py --out runs/ev_metrics [--runs ev15_frozen,ev15_trained --cfg 3,5 --n 32]
 All audio (references and generations) is BigVGAN-vocoded from 768-frame mels, except real_test_raw (the original
 test wavs, first 768*256 samples). CLAP is fed 48 kHz audio (resampled from 22.05 kHz).
 Writes <out>/metrics_<run>.json after every setting and <out>/metrics.json at the end."""

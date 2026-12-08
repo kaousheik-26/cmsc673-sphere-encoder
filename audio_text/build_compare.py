@@ -7,7 +7,8 @@ Sections of data.json:
   fit             latent fit on data25 (runs/latent_fit, base vs. finetuned), if present
   ev              14 event classes (data15): ev15_frozen vs. ev15_trained DiTs, latent fit (ev15_fit) and the
                   ev15_ae SE2's own sampler; only if runs/ev15_trained/eval/metrics.json exists
-Also writes files.json (list of the mp3s written). No arguments; paths are fixed."""
+Also writes files.json (list of the mp3s written). No arguments; paths are fixed.
+Usage: python scripts/build_compare.py   (needs the runs/*/eval outputs listed above)"""
 import base64, io, json, os, sys
 import numpy as np, soundfile as sf, torch
 from PIL import Image

@@ -1,6 +1,7 @@
 """List the 60 AudioSet-strong labels with the most downloaded train clips where the label covers >= 8.5 s
 (summed segment durations, capped at 10 s) and the clip has <= 3 distinct labels (the prep_data.py rule).
-Prints: clip count, mid, display name."""
+Prints: clip count, mid, display name. Read-only.
+Usage: python scripts/label_stats.py   (no arguments)"""
 import pandas as pd, os, sys
 D="/fs/gamma-projects/audio/audio_datasets/audioset_strong"
 names=dict(l.rstrip("\n").split("\t") for l in open(f"{D}/mid_to_display_name.tsv"))

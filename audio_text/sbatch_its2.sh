@@ -9,6 +9,8 @@
 #SBATCH -c 15
 #SBATCH -o /fs/gamma-projects/audio/kajayaku/sphere_encoder_2/se2_audio_text/logs/its2_%j.log
 # Improving the images-that-sound canvas + final metrics. Stages skip when done; resubmit to resume.
+# Needs its_data/ and runs/its_distill (sbatch_its.sh) and its_canvas.pt (its_canvas_pt.py).
+# Usage: sbatch scripts/sbatch_its2.sh
 #  GPU 0  A. sampling-only fixes on the current distilled DiT (proper / dual guidance, seam fix, best-of-n),
 #            teacher scored with the same metrics                         -> runs/its_eval2/base
 #         C. event-audio metrics (CLAP score, CLAP acc, FAD-CLAP)        -> runs/ev_metrics

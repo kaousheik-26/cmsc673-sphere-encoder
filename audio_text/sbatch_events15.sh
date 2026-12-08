@@ -9,6 +9,9 @@
 #SBATCH -c 15
 #SBATCH -o /fs/gamma-projects/audio/kajayaku/sphere_encoder_2/se2_audio_text/logs/events15_%j.log
 # 15 classes of recurring sound events (data15). Stages are skipped when done, so resubmitting resumes.
+# (data15 actually holds the 14 classes of events_classes.CHOSEN; build it first with prep_data15.py.)
+# Usage: sbatch scripts/sbatch_events15.sh        (optional: sbatch --export=ALL,EPOCHS=100,AESTEPS=12000 ...)
+# Outputs: runs/ev15_frozen (Strategy 1), runs/ev15_ae, runs/ev15_trained (Strategy 2), runs/ev15_fit; log in logs/.
 #  1. Exp 1 (frozen):  SE2 encoder + decoder frozen (audio-fine-tuned text25c_20k EMA); train only the latent DiT.
 #  2. Exp 2a:          fine-tune SE2 encoder + decoder on data15 (from the released SE2, text-conditioned).
 #  3. Exp 2b (trained): latent DiT on the latents of the Exp-2a SE2.

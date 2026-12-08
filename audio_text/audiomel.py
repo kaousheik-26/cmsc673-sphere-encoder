@@ -6,6 +6,10 @@ Image layout (256 x 256, grey copied to RGB):
   768 frames = 8.92 s of audio (768 * 256 / 22050).
 Value scale: v = (log-mel - LO) / (hi - LO) clipped to [0, 1]; LO = log(1e-5) ~ -11.5 (BigVGAN floor),
 `hi` is stored per dataset in meta.json (1.5 in the prep_data* scripts).
+Inputs: waveforms / mel tensors; outputs: mel tensors, SE2 images in [0, 1], magma pictures. No files are written.
+Usage (library, imported by the other scripts):
+  from audiomel import mel_spectrogram, to_img, from_img, colour, FRAMES
+  img = to_img(mel_spectrogram(wav)[:, :, :FRAMES], hi=1.5)   # wav [B, T] at 22.05 kHz
 Scale is GLOBAL (fixed LO..HI over the whole dataset), not per clip, so loudness is
 part of what the model learns and generated images map back to absolute log-mel.
 """

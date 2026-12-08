@@ -6,6 +6,7 @@ EVENTS     : all 21 candidate classes. The caption regexes of all of them are us
              prep_data15.py (an AudioCaps clip whose captions match two candidates is dropped).
 CHOSEN     : the 14 classes actually used for training/testing (order fixes the class index).
 CLAP_ALSO  : extra AudioSet label mids accepted by the CLAP rank check only.
+Usage (library, no script): from events_classes import EVENTS, CHOSEN, CLAP_ALSO
 """
 # value tuple: (AudioSet-strong label mids for the call, AudioCaps caption regex (lower-cased text),
 #               3 training text prompts, 1 held-out "unseen" prompt used for generalisation tests)

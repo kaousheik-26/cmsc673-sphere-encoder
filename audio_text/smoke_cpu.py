@@ -1,7 +1,9 @@
 """CPU smoke test (single process, gloo) on the 5-class data/ set: checks that the mel <-> image mapping is exact,
 runs one TextSE2 training forward + G1Loss backward on 2 clips (second caption dropped), reports gradients of the
 text-cond parameters and trainable parameters without a gradient, then a reconstruction and 2-step generation
-(with and without angle CFG). Prints SMOKE_OK at the end."""
+(with and without angle CFG). Prints SMOKE_OK at the end.
+Needs data/ (prep_data.py) and the released SE2 under ROOT/workspace. Writes nothing.
+Usage: python scripts/smoke_cpu.py   (no arguments; CPU only, a few minutes)"""
 import os, sys, os.path as osp, json, torch, torch.distributed as dist
 os.environ.update(MASTER_ADDR="127.0.0.1", MASTER_PORT="29533", RANK="0", WORLD_SIZE="1")
 dist.init_process_group("gloo")  # single-process gloo group so torch.distributed calls work on CPU

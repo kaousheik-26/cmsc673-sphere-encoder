@@ -5,7 +5,8 @@ Selection: AudioSet-strong train clips where the class label covers >= 8.5 s (su
 and the clip has <= 3 distinct labels; near-silent (RMS < 1e-3) or < 10 s clips are skipped. Order is a
 seeded shuffle (seed 0); the first n_train picked clips per class are train, the next n_test test.
 mels.pt: fp16 [N, 80, 861] natural-log mel of the first 10 s. meta.json: hi, lo, classes (name -> 3 training
-captions), unseen (name -> held-out caption), clips (id, cls, split, captions, labels)."""
+captions), unseen (name -> held-out caption), clips (id, cls, split, captions, labels).
+Usage: python scripts/prep_data.py --out data [--n_train 20 --n_test 5]"""
 import argparse, json, os, os.path as osp, random, sys
 
 import numpy as np

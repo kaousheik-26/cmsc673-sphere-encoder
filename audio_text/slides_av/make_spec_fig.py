@@ -5,7 +5,9 @@ finds four features in the data (a silent gap, an event onset, the loudest point
 Layout is specified in "1x pixels" of a 1700 x 700 frame (saved at 2x, 3400 x 1400). Writes
 page/slides/spec_plain.png, spec_annotated.png and spec_info.json (feature positions in 1x px, for placing slide
 elements), and prints text boxes that leave the frame, overlap each other or sit on the spectrogram.
-The frame numbers below (onset search window, gap seed frame, harmonic frame) were picked for this clip."""
+The frame numbers below (onset search window, gap seed frame, harmonic frame) were picked for this clip.
+Input: data15/wav/4yZ5QO3RZzw_7000.wav. Usage (from se2_audio_text, which has scripts/ and page/slides/):
+  python <path to audio_text>/slides_av/make_spec_fig.py   (no arguments)"""
 import sys, json, numpy as np, torch, soundfile as sf, matplotlib
 matplotlib.use('Agg'); import matplotlib.pyplot as plt
 from matplotlib.patches import Rectangle

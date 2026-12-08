@@ -16,7 +16,8 @@ Outputs:
   text_emb.pt  {"texts": [...], "emb": [n_texts, 512] L2-normalised CLAP text embeddings} for the class prompts,
                the unseen prompts and the AudioCaps human captions
   meta.json    hi/lo image scale, class prompts, per-class report, and one record per clip (same order as mels.pt)
-Must be run from the se2_audio_text dir (relative data/clap_* paths)."""
+Must be run from the se2_audio_text dir (relative data/clap_* paths).
+Usage: python scripts/prep_data15.py --out data15 [--n_test 10 --max 1500 --rank 20 --workers 12]"""
 import argparse, glob, json, os, os.path as osp, random, re, sys
 from multiprocessing import Pool
 

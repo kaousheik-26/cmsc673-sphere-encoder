@@ -7,6 +7,8 @@
     and a memorisation check: distance of each generated mel to its nearest training crop vs. the same for real test clips.
 Writes <out>/metrics.json, wavs, mel pictures.
 The dataset dir and class subset are read from the checkpoint's saved args.
+Usage: python scripts/evaluate.py --ckpt runs/text25c_20k/ckpt_last.pt --out runs/text25c_20k/eval [--steps 1,2,4 --cfg 0,2,4]
+       (or: bash scripts/run_eval.sh text25c_20k)
 """
 import argparse, json, os, os.path as osp, sys
 

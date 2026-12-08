@@ -9,7 +9,8 @@ with noise angles a_s falling from 85 deg towards 0. The first step starts from 
 from step --img_start (as the image model joins late in Chen et al.). Scores: CLIP(canvas, 'a photo of a <class>'),
 CLAP(audio, sound prompt) and 14-way CLAP accuracy. w = 1 / w = 0 are the audio-only / image-only references.
 The image side uses the first ImageNet id listed in its_pairs.PAIRS for each class (classes without one are skipped).
-Writes <out>/metrics.json, img/canvas_*.png + img/mel_*.png and wav/*.wav (22.05 kHz, BigVGAN) for the best --save_n seeds."""
+Writes <out>/metrics.json, img/canvas_*.png + img/mel_*.png and wav/*.wav (22.05 kHz, BigVGAN) for the best --save_n seeds.
+Usage: python scripts/its_se2_zeroshot.py --out runs/its_zeroshot [--weights 0,0.3,0.5,0.7,1 --n 8]"""
 import argparse, json, os, os.path as osp, sys
 
 import numpy as np, soundfile as sf, torch, torch.nn.functional as F

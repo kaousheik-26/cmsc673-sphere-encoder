@@ -1,5 +1,6 @@
 """Build the results page for a train.py run (evaluated with evaluate.py): page/<run>/index.html + media.
-Usage: python build_page.py [run (default text5c_6k)] [generation eval dir name under runs/<run>/ (default eval)]
+Usage: python scripts/build_page.py [run (default text5c_6k)] [generation eval dir name under runs/<run>/ (default eval)]
+  e.g. python scripts/build_page.py text25c_20k eval
 Metrics come from runs/<run>/eval/metrics.json; sampler-grid rows missing there and the sample media come from
 the second eval dir. Wavs are converted to mp3 (a/), pictures copied (i/). Writes page/<run>/files.json
 (served path -> path relative to ROOT) and prints the number of media files.

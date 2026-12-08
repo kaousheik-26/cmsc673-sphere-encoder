@@ -4,7 +4,8 @@ train pairs = first 3 images x first 2 sounds (6 per class); test pair = held-ou
 imagenet = ImageNet class ids used for the zero-shot SE2 image side (released SE2 is class-conditional).
 
 PAIRS[cls] = (4 image prompts, 3 sound prompts, ImageNet ids (may be empty)). 14 classes -> 84 train pairs, 14 test pairs.
-The pair index used everywhere (its_data/pairXXX) is the position in pair_list(): train pairs first, then test pairs."""
+The pair index used everywhere (its_data/pairXXX) is the position in pair_list(): train pairs first, then test pairs.
+Usage (library, no script): from its_pairs import PAIRS, pair_list; train, test = pair_list()"""
 PAIRS = {
     "bird_chirp": (["a painting of birds on branches, grayscale", "a lithograph of a flock of birds in a tree, grayscale",
                     "a charcoal drawing of songbirds, grayscale", "an etching of sparrows on a fence, grayscale"],

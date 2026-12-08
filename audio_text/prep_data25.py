@@ -9,7 +9,8 @@ Per class: 10 held-out test clips, then up to 100 train clips.
 Needs data/pool_cov5.0_r20.csv (scripts/class_pool.py 5 20) and data/clap_all (scripts/clap_embed_all.py).
 Writes <out>/meta.json, mels.pt, text_emb.pt, wav/.
 mels.pt: fp16 [N, 80, 861] natural-log mel of the first 10 s (22.05 kHz mono, also written to wav/).
-Relative paths (data/...) are resolved against the working directory (env.sh cd's to se2_audio_text)."""
+Relative paths (data/...) are resolved against the working directory (env.sh cd's to se2_audio_text).
+Usage: python scripts/prep_data25.py --out data25 [--n_train 100 --n_test 10]"""
 import argparse, json, os, os.path as osp, random, sys
 import numpy as np, pandas as pd, soundfile as sf, torch
 from scipy.signal import resample_poly

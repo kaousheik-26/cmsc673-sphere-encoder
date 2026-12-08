@@ -1,7 +1,7 @@
 """Check that audio matches its AudioSet-strong label using CLAP.
 For each clip: rank of the labelled class among all 456 AudioSet label names (1 = CLAP's top guess),
 plus CLAP's top-3 guesses. Compares the clips we trained on with all other clips of the same label.
-Usage: python verify_labels.py --meta data/meta.json --clap data/clap_all [--out table.csv]
+Usage: python scripts/verify_labels.py --meta data/meta.json --clap data/clap_all [--out table.csv]
 Class -> mid comes from prep_data_classes.MID (the 5 classes of the first data/ set only)."""
 import argparse, glob, json
 import numpy as np, pandas as pd, torch

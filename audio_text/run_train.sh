@@ -1,5 +1,6 @@
 #!/bin/bash
-# usage: run_train.sh <run_name> <ngpu> [extra train.py args]   (run inside a GPU allocation)
+# Usage: bash scripts/run_train.sh <run_name> <ngpu> [extra train.py args]   (run inside a GPU allocation)
+#   e.g. bash scripts/run_train.sh text25c_20k 4 --data data25 --steps 20000
 # fine-tunes SE2 with train.py on <ngpu> GPUs (torchrun, single node) -> runs/<run_name>/;
 # env.sh activates the venv and cd's to se2_audio_text
 source /fs/gamma-projects/audio/kajayaku/sphere_encoder_2/se2_audio_text/scripts/env.sh

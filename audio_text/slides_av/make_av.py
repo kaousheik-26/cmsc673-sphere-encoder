@@ -2,7 +2,9 @@
 
 Jobs: slide 19 = per class the tiles listed in page/slides/s19/s19_info.json (keys gt, s1, s2) with their source audio;
 slide 20 = three classes, t_/d_ (teacher / distilled, as named by build_its_page.py) held-out images-that-sound media.
-Writes page/slides/av/*.mp4 (25 fps, white 4-px playhead moving left to right over the audio's duration)."""
+Writes page/slides/av/*.mp4 (25 fps, white 4-px playhead moving left to right over the audio's duration).
+Inputs: page/slides/s19/*.png + s19_info.json, page/slides/s20/*.png, page/its/m/*.mp3 (absolute paths under R).
+Usage: python slides_av/make_av.py   (no arguments; needs imageio-ffmpeg)"""
 import json, subprocess, soundfile as sf, imageio_ffmpeg
 FF = imageio_ffmpeg.get_ffmpeg_exe()
 R = "/fs/gamma-projects/audio/kajayaku/sphere_encoder_2/se2_audio_text"

@@ -1,7 +1,9 @@
 """Media + data for the images-that-sound comparison page: page/its/{m/*.webp, m/*.mp3, data.json}.
 Teacher = Images that Sound re-implementation (its_data); distilled = runs/its_distill/eval (CFG 3); zero-shot = runs/its_zeroshot.
 Per class and split (train = seen pair, test = held-out pair): the teacher sample with the best CLIP + CLAP rank and the
-first sample its_distill.py saved. Zero-shot rows only for audio weights 0, 0.5 and 1. No arguments; paths are fixed."""
+first sample its_distill.py saved. Zero-shot rows only for audio weights 0, 0.5 and 1. No arguments; paths are fixed.
+Inputs: its_data/scores_*.jsonl, runs/its_distill/eval/metrics.json, runs/its_zeroshot/metrics.json.
+Usage: python scripts/build_its_page.py"""
 import json, glob, os, os.path as osp, sys
 import numpy as np, soundfile as sf
 from PIL import Image

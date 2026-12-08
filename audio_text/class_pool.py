@@ -1,6 +1,6 @@
 """Per-label pool of clean clips: target covers >= MINCOV s, no speech/music/singing label covering > 3 s
 (unless that is the target), and CLAP ranks the target label within top RANK of all 456 labels.
-Usage: python class_pool.py MINCOV RANK   (e.g. 5 20). Needs data/clap_all (clap_embed_all.py).
+Usage: python scripts/class_pool.py MINCOV RANK, e.g. python scripts/class_pool.py 5 20 (run from se2_audio_text). Needs data/clap_all (clap_embed_all.py).
 Prints labels with >= 60 clean clips; writes data/pool_cov<MINCOV>_r<RANK>.csv (one row per clean
 (clip, label): segment_id, label, dur = covered s, k, vox, r = CLAP rank, dir)."""
 import glob, sys, pandas as pd, torch

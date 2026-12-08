@@ -10,6 +10,7 @@
 #SBATCH -o /fs/gamma-projects/audio/kajayaku/sphere_encoder_2/se2_audio_text/logs/latent_fit_%j.log
 # Latent fit (latent_fit.py) with its defaults: data25, released SE2 vs. text25c_20k, 1000 Adam steps.
 # env.sh activates the venv and cd's to se2_audio_text.
+# Outputs: runs/latent_fit/{metrics.json, wav/}. Usage: sbatch scripts/sbatch_latent_fit.sh
 source /fs/gamma-projects/audio/kajayaku/sphere_encoder_2/se2_audio_text/scripts/env.sh
 set -o pipefail
 nvidia-smi --query-gpu=name,memory.total --format=csv,noheader

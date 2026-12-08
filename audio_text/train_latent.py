@@ -7,7 +7,7 @@ Resumes from <out>/ckpt_last.pt. Stops after --max_hours (wall clock) or --max_s
 The per-channel latent statistics (mu, sd) are estimated once at step 0 from 16 batches per rank and stored
 as buffers in the DiT. Writes <out>/args.json, log.jsonl, ckpt_last.pt (model, ema, opt, step, args, hi),
 ema_step*.pt every 10 x save_every steps, and vis/ (periodic eval samples).
-torchrun --nproc_per_node 4 scripts/train_latent.py --data data1k --out runs/latent1k"""
+Usage: torchrun --standalone --nproc_per_node 4 scripts/train_latent.py --data data1k --out runs/latent1k [--epochs 100]"""
 import argparse, copy, datetime, json, math, os, os.path as osp, random, sys, time
 
 import numpy as np

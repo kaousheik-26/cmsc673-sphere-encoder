@@ -7,7 +7,8 @@ With --models name=ckpt,... any set of SE2 checkpoints can be compared ('base' =
 picks more test clips per class (sbatch_events15.sh uses data15, 2 per class, base/frozen/trained).
 
 metrics.json per model: recon_db / fit_db = mean |log-mel error| in dB per clip (DB = 20/ln 10),
-angle_deg = angle between the fitted latent and E(x) on the sphere, curve = mean fit error every 50 steps."""
+angle_deg = angle between the fitted latent and E(x) on the sphere, curve = mean fit error every 50 steps.
+Usage: python scripts/latent_fit.py --steps 1000 --out runs/latent_fit   (see sbatch_latent_fit.sh, sbatch_events15.sh)"""
 import argparse, json, os, os.path as osp, sys
 
 import numpy as np, soundfile as sf, torch

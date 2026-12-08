@@ -1,7 +1,8 @@
 """Pack the teacher's grey canvases (its_data/pairXXX/k.png, 256 x 1024) into one tensor file for SE2 fine-tuning.
 train = canvases of the 84 training prompt pairs; test = the 14 held-out pairs. Writes its_canvas.pt.
 its_canvas.pt = {"train": uint8 [N_train, 256, 1024], "test": uint8 [N_test, 256, 1024]}, ordered by pair id then
-sample index (pair ids < len(train pairs) are train)."""
+sample index (pair ids < len(train pairs) are train).
+Input: its_data/ from its_teacher.py. Usage: python scripts/its_canvas_pt.py   (no arguments)"""
 import glob, os.path as osp, sys
 
 import numpy as np, torch

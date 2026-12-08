@@ -1,5 +1,7 @@
 #!/bin/bash
-# 1-GPU smoke test of the latent pipeline (small sizes)
+# 1-GPU smoke test of the latent pipeline (small sizes): CLAP embedding, dataset, DiT training + resume, evaluation.
+# Outputs go to se2_audio_text/smoke_latent/ (deleted and recreated each run); prints SMOKE_OK on success.
+# Usage (inside a 1-GPU allocation): bash scripts/smoke_latent.sh
 # env.sh activates the venv and cd's to se2_audio_text; set -e stops at the first failing command
 source /fs/gamma-projects/audio/kajayaku/sphere_encoder_2/se2_audio_text/scripts/env.sh
 set -e

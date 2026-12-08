@@ -6,7 +6,7 @@
 Writes <out>/metrics.json (rewritten after every grid setting), wav/, img/.
 Dataset, DiT size, frozen SE2 checkpoint and timestep shift are read from the checkpoint's saved args;
 the DiT is loaded with its EMA weights.
-python scripts/eval_latent.py --ckpt runs/latent1k/ckpt_last.pt --out runs/latent1k/eval"""
+Usage: python scripts/eval_latent.py --ckpt runs/latent1k/ckpt_last.pt --out runs/latent1k/eval [--steps 25,50 --cfg 1,2,3,5 --main 50,3]"""
 import argparse, json, os, os.path as osp, sys
 
 import numpy as np, soundfile as sf, torch, torch.nn.functional as F
