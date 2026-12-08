@@ -54,6 +54,7 @@ def slerp(a, b, t, mode="global"):
     dims = _dims(a, mode)
     an, bn = normalize(a, mode), normalize(b, mode)
     r = radius(a, mode)
+    # why: clamp away from +-1 so sin(om) below is never 0 (no division by zero for equal or opposite points)
     cos = ((an * bn).sum(dims, keepdim=True) / (r * r)).clamp(-1 + 1e-7, 1 - 1e-7)
     om = torch.acos(cos)
     t = torch.as_tensor(t, dtype=a.dtype, device=a.device)
@@ -70,6 +71,7 @@ def log_map(p, q, mode="global"):
     pn, qn = normalize(p, mode), normalize(q, mode)
     cos = ((pn * qn).sum(dims, keepdim=True) / (r * r)).clamp(-1.0, 1.0)
     theta = torch.acos(cos)
+    # Direction: the part of q orthogonal to p; then scale it to the arc length. q == p gives a zero vector.
     v = qn - cos * pn
     vn = v.norm(dim=dims, keepdim=True)
     return torch.where(vn > 1e-9, v * (theta * r / vn.clamp_min(1e-12)), torch.zeros_like(v))
@@ -83,6 +85,7 @@ def exp_map(p, v, mode="global"):
     v = v - ((pn * v).sum(dims, keepdim=True) / (r * r)) * pn  # keep it tangent
     vn = v.norm(dim=dims, keepdim=True)
     theta = vn / r
+    # Great-circle walk by angle theta; a zero tangent returns p itself
     out = torch.cos(theta) * pn + torch.sin(theta) * r * v / vn.clamp_min(1e-12)
     return torch.where(vn > 1e-9, out, pn)
 
@@ -142,6 +145,7 @@ def warp_tokens_nearest(z, src_xy, valid, grid=16):
     valid  : [B, grid, grid] bool, target tokens with a valid source
     returns warped tokens [B, N, D] (invalid tokens zeroed) and valid [B, N]
     """
+    # Nearest sampling copies whole tokens (no blend of two tokens, which would leave the token sphere)
     g = to_grid(z)
     out = F.grid_sample(g, src_xy, mode="nearest", align_corners=False)
     out = out * valid[:, None].float()

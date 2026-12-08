@@ -34,6 +34,7 @@ def clip_text_embed(prompts, device="cuda"):
 
 
 def main(argv=None):
+    """Generate the showcase: held-out captions next to the real objects, free-text prompts, and 3DGS orbit videos."""
     p = argparse.ArgumentParser(description="Text-to-3D showcase of a caption-conditioned SE3D checkpoint (see the module docstring).")
     p.add_argument("--ckpt", required=True)
     p.add_argument("--out", required=True)

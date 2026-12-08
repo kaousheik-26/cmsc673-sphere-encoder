@@ -37,6 +37,7 @@ def view_depth_stats(da, gt, m, mv):
 
 
 def main():
+    """Run MoGe-2 on every view of one object, align it to GT depth and print the per-view and mean errors."""
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--object", default="hat")
     p.add_argument("--protocol", default="dev_orbit")
@@ -45,6 +46,7 @@ def main():
     md = MoGeDepth()
     rows = []
     for i, fr in enumerate(v["frames"]):
+        # Predict depth with the true FOV; then fit scale + shift on the object pixels where both depths are valid
         gt, m = v["depth"][i], (v["alpha"][i] > 0.5) & (v["depth"][i] > 0)
         d, mv = md(v["rgb"][i].permute(2, 0, 1), fov_x_from_K(v["K"], 256))
         s, t = align_scale_shift(d, gt, m & mv, robust_iters=0)

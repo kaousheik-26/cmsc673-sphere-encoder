@@ -42,16 +42,20 @@ class Views(torch.utils.data.Dataset):
     """One object -> 2 random ring views [2, 3, 256, 256] in [0, 1] (all 12 in order if allv)."""
 
     def __init__(self, dirs, seed, allv=False):
+        """dirs: object folders; seed: seed of the view sampler; allv: return all ring views instead of 2."""
         self.dirs, self.rng, self.allv = dirs, random.Random(seed), allv
 
     def __len__(self):
+        """Number of objects."""
         return len(self.dirs)
 
     def __getitem__(self, i):
+        """Views of object i: [2, 3, 256, 256] (random pair) or [12, 3, 256, 256] (allv), in [0, 1]."""
         return load_views(self.dirs[i], VIEWS if self.allv else self.rng.sample(VIEWS, 2))
 
 
 def main(argv=None):
+    """Fine-tune the SE2 decoder with DDP (one process per GPU) and save EMA decoder snapshots; argv for tests."""
     p = argparse.ArgumentParser(description="Fine-tune the SE2 decoder on object ring views (see the module docstring).")
     p.add_argument("--split", default="/fs/nexus-scratch/vinayakg/se3d/data/r5_split_250.json")
     p.add_argument("--train_list", default="/fs/nexus-projects/genwildsplat/vinayakg/se3d/objaverse_lowring_list.txt")
@@ -72,14 +76,17 @@ def main(argv=None):
     p.add_argument("--p_se3d", type=float, default=0.5)
     p.add_argument("--se3d_max_angle", type=float, default=60.0)
     a = p.parse_args(argv)
+    # Distributed setup: one process per GPU (torchrun sets LOCAL_RANK)
     dist.init_process_group("nccl"); rank, ws = dist.get_rank(), dist.get_world_size()
     lr_ = int(os.environ.get("LOCAL_RANK", 0)); torch.cuda.set_device(lr_)
     from se3d.eval.metrics import _lpips_net, lpips, psnr
     from se3d.se2.wrapper import SE2
 
+    # Train = split train objects + every listed object that is in neither split; val = first 40 test objects
     S = json.load(open(a.split)); seen = set(S["train"]) | set(S["test"])
     train = S["train"] + [l.strip() for l in open(a.train_list) if l.strip() and l.strip() not in seen]
     val = S["test"][:40]  # held-out test objects only
+    # Model: frozen SE2 encoder, trainable decoder (optionally from an earlier fine-tune), optional frozen SE3D
     se2 = SE2("large-fdlite-256")
     dec = se2.model.decoder
     if a.init_decoder:
@@ -89,10 +96,12 @@ def main(argv=None):
     if a.se3d_ckpt:
         from se3d.routes.r5_se3d.model import load_se3d, sph
         m3, _ = load_se3d(a.se3d_ckpt); m3.requires_grad_(False)
+    # EMA copy, DDP wrapper, optimizer, LPIPS loss net
     ema = copy.deepcopy(dec).eval().requires_grad_(False)
     ddp = torch.nn.parallel.DistributedDataParallel(dec, device_ids=[lr_], find_unused_parameters=True)
     opt = torch.optim.AdamW(dec.parameters(), lr=a.lr, weight_decay=0.0, betas=(0.9, 0.99))
     lp = _lpips_net("vgg", "cuda")
+    # Resume decoder, EMA, optimizer, step, best val LPIPS and history if the resume file exists
     start, best, hist = 0, 9.0, []
     if osp.exists(a.ckpt):
         ck = torch.load(a.ckpt, map_location="cuda", weights_only=False)
@@ -104,6 +113,8 @@ def main(argv=None):
     if rank == 0:
         print(f"views {VIEWS} train objects {len(train)} (x12 views) val {len(val)} test objects | world {ws} batch/GPU {a.batch}x2 "
               f"| decoder params {sum(q.numel() for q in dec.parameters()) / 1e6:.1f}M", flush=True)
+    # Data: the SE3D branch needs all 12 views per object; why: seeds include rank and start step so a resumed
+    # run does not repeat the same view pairs
     allv = m3 is not None
     sampler = torch.utils.data.DistributedSampler(Views(train, 1000 * rank + start, allv), num_replicas=ws, rank=rank, seed=start)
     dl = iter(torch.utils.data.DataLoader(Views(train, 1000 * rank + start, allv), batch_size=a.batch, sampler=sampler,
@@ -113,6 +124,7 @@ def main(argv=None):
 
     @torch.no_grad()
     def validate(net):
+        """PSNR / LPIPS of decoder `net` on the val views, decoded at angle 0 with the null class -> dict of floats."""
         ps, ls = [], []
         for i in range(0, len(vx), 16):
             x = vx[i:i + 16].cuda()
@@ -127,6 +139,7 @@ def main(argv=None):
         hist.append({"step": 0, **validate(ema)}); print("val@0 (released decoder)", hist[-1], flush=True)
     t0 = time.time()
     for step in range(start + 1, a.steps + 1):
+        # Set the LR; get the next batch (a new loader with a new seed when the old one ends)
         lr = lr_at(step, a.lr, a.min_lr, a.warmup, a.steps)
         for g in opt.param_groups:
             g["lr"] = lr
@@ -148,6 +161,7 @@ def main(argv=None):
                         l3 = m3.encode(zall[use3]).float()
                         zp = m3.decode(sph(torch.cos(t3) * l3 + torch.sin(t3) * sph(torch.randn_like(l3))), a3).float()
                     zall[use3] = zp
+            # Keep 2 random views per object (images and their latents); SE3D latents get no extra noise (angle 0)
             pick = torch.stack([torch.randperm(len(VIEWS), device="cuda")[:2] for _ in range(Bo)])
             x = torch.gather(x, 1, pick.view(Bo, 2, 1, 1, 1).expand(-1, -1, *x.shape[2:])).flatten(0, 1)
             z0 = torch.gather(zall, 1, pick.view(Bo, 2, 1, 1).expand(-1, -1, *zall.shape[2:])).flatten(0, 1)
@@ -159,9 +173,11 @@ def main(argv=None):
         else:
             x = x.flatten(0, 1)  # [2B,3,256,256]
             B = x.shape[0]
+            # Half the views at angle 0 (plain reconstruction), half at a ~ U[0, max_angle] (noisy latent)
             ang = torch.where(torch.rand(B, device="cuda") < 0.5, torch.zeros(B, device="cuda"), a.max_angle * torch.rand(B, device="cuda"))
             with torch.no_grad():
                 z = se2.rotate(se2.encode(x * 2 - 1), se2.sample_noise(B), ang)
+        # Decode with the null class and the angle condition; loss = LPIPS-vgg + L1; clip grads at 1; EMA update
         with se2.autocast():
             xh = ddp(z, null[:B], alpha=torch.deg2rad(ang).view(B, 1, 1)).float() * 0.5 + 0.5
         loss = lp(xh * 2 - 1, x * 2 - 1).mean() + (xh - x).abs().mean()
@@ -172,6 +188,8 @@ def main(argv=None):
                 pe.lerp_(pm, 1 - a.ema)
         if rank == 0 and step % 100 == 0:
             print(f"step {step} loss {loss.item():.4f} gn {gn.item():.3f} lr {lr:.2e} mem {torch.cuda.max_memory_allocated() / 1e9:.1f}G {time.time() - t0:.0f}s", flush=True)
+        # Every val_every steps (rank 0): validate the EMA, save bf16 snapshots (last / every 5K / best by LPIPS)
+        # and the resume file (written to .tmp, then renamed, so a crash never leaves a broken file)
         if step % a.val_every == 0 or step == a.steps:
             if rank == 0:
                 hist.append({"step": step, **validate(ema)}); print(f"val@{step}", hist[-1], flush=True)

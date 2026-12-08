@@ -72,6 +72,7 @@ def crop_frame(fr, size=256, margin=1.3):
     Returns (rgb [S,S,3] on white, mask [S,S], depth [S,S] (0 off the object), K of the crop,
     w2c, mask area fraction), or None when the mask has fewer than 500 pixels.
     """
+    # Load image, object mask and MVS depth; depth outside its own validity mask is set to 0
     H, W = fr["image"]["size"]
     img = np.array(Image.open(osp.join(ROOT, fr["image"]["path"])).convert("RGB")).astype(np.float32) / 255.0
     mask = np.array(Image.open(osp.join(ROOT, fr["mask"]["path"]))).astype(np.float32) / 255.0
@@ -81,21 +82,25 @@ def crop_frame(fr, size=256, margin=1.3):
     dmask = np.array(Image.open(osp.join(ROOT, fr["depth"]["mask_path"]))) > 0
     depth = np.where(dmask, depth, 0)
     K, w2c = opencv_camera(fr["viewpoint"], H, W)
+    # Square crop around the mask bbox; side = margin x the longer bbox side
     ys, xs = np.nonzero(mask > 0.5)
     if ys.size < 500:
         return None
     cy, cx = (ys.min() + ys.max()) / 2, (xs.min() + xs.max()) / 2
     side = int(max(ys.max() - ys.min(), xs.max() - xs.min()) * margin)
     x0, y0 = int(round(cx - side / 2)), int(round(cy - side / 2))
+    # why: pad by `side` on every border so a crop that leaves the image stays valid (white image, empty mask/depth)
     pad = lambda a, v: np.pad(a, ((side, side), (side, side)) + ((0, 0),) * (a.ndim - 2), constant_values=v)
     img_p, m_p, d_p = pad(img, 1.0), pad(mask, 0.0), pad(depth, 0.0)
     sl = (slice(y0 + side, y0 + 2 * side), slice(x0 + side, x0 + 2 * side))
     img_c, m_c, d_c = img_p[sl], m_p[sl], d_p[sl]
+    # Resize to size x size; depth uses nearest so no false depth appears at object edges
     sc = size / side
     img_r = np.array(Image.fromarray((img_c * 255).astype(np.uint8)).resize((size, size), Image.BICUBIC)).astype(np.float32) / 255
     m_r = np.array(Image.fromarray((m_c * 255).astype(np.uint8)).resize((size, size), Image.BILINEAR)).astype(np.float32) / 255
     d_r = np.array(Image.fromarray(d_c).resize((size, size), Image.NEAREST))
     rgb = img_r * m_r[..., None] + (1 - m_r[..., None])
+    # Move K to the crop: shift the principal point by the crop origin, then scale by the resize factor
     Kc = K.copy()
     Kc[0, 2] -= x0
     Kc[1, 2] -= y0
@@ -131,10 +136,12 @@ def choose_views(angs, targets, usable):
 
 
 def main():
+    """Pick a source frame and target-angle frames per CO3D teddybear sequence and write the dev-set folders."""
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--targets", type=float, nargs="+", default=[15, 30, 45, 60, 90])
     p.add_argument("--out", default=OUT)
     args = p.parse_args()
+    # Load all frame annotations once; group them by sequence below
     fa = json.load(gzip.open(osp.join(ROOT, "teddybear", "frame_annotations.jgz")))
     seqs = sorted(set(f["sequence_name"] for f in fa))
     for seq in seqs:
@@ -152,6 +159,7 @@ def main():
         # unsigned angle to the source; choose_views keeps one side by preferring the first half
         angs = [rot_angle(w2c_src, opencv_camera(f["viewpoint"], *f["image"]["size"])[1]) for f in frames]
         chosen = choose_views(angs, args.targets, lambda i: crop_frame(frames[i]) is not None)
+        # Write each chosen frame as RGBA png + depth npy, and all cameras into cameras.json
         od = osp.join(args.out, seq)
         os.makedirs(od, exist_ok=True)
         meta = {"width": 256, "height": 256, "convention": "opencv_w2c_co3d_world", "frames": [], "license": "CC BY-NC 4.0"}

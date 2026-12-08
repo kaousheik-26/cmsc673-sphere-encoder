@@ -15,6 +15,7 @@ import torch
 
 
 def main(argv=None):
+    """Write a 12-view strip and a 3DGS orbit video for every picked sample."""
     p = argparse.ArgumentParser(description="Strips + 3DGS orbit videos of picked scoreboard samples.")
     p.add_argument("--samples", required=True, help="scoreboard method folder with samples.pt")
     p.add_argument("--pick", required=True, help="pick json with a 'best' list of {'i': sample index}")

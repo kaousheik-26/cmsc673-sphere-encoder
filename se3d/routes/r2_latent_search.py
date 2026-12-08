@@ -50,10 +50,13 @@ def token_warp_init(se2, v, i_src, i_tgt, z_src, e):
     # token_source_index works with source index 0; build a 2-view dict
     sub = {k: (val[[i_src, i_tgt]] if torch.is_tensor(val) and val.ndim >= 3 else val) for k, val in v.items() if k != "frames"}
     idx = token_source_index(sub, 1)
+    # Background token = mean of the source tokens whose centre pixel is background (alpha < 0.5).
     c = torch.arange(G, device="cuda") * P + P // 2
     yy, xx = torch.meshgrid(c, c, indexing="ij")
     src_bg = sub["alpha"][0][yy.flatten(), xx.flatten()] < 0.5
     bg_tok = z_src[0][src_bg].mean(0) if src_bg.any() else z_src[0].mean(0)
+    # Co-visible tokens copy their source token, background tokens get bg_tok,
+    # disoccluded tokens (not seen in the source) get the noise e.
     zw = torch.where((idx >= 0)[:, None], z_src[0][idx.clamp_min(0)], bg_tok[None])
     zw = torch.where((idx == -2)[:, None], e[0], zw)
     return se2.spherify(zw[None])
@@ -66,15 +69,19 @@ def search(se2, x_tgt, u0, z0, z_gt, y, steps, lr, mu, a_dec, optimizer="adam", 
     the target, the last for logging only). mu weights the pull 2 (1 - cos(z, z0)).
     Returns (best, log): best = {"lpips_alex" [B], "z" [B,T,C], "step" [B]} chosen by LPIPS-alex on
     the logged steps; log = list of per-step dicts (lists over the batch)."""
+    # why: LPIPS-vgg is in the loss; LPIPS-alex is only used to pick the best step, so the choice is not
+    # made by the same metric that is optimised.
     lp_vgg = _lpips_net("vgg", "cuda")
     lp_alex = _lpips_net("alex", "cuda")
     B = x_tgt.shape[0]
     u = u0.clone().requires_grad_(True)
     opt = torch.optim.Adam([u], lr=lr) if optimizer == "adam" else None
+    # Best so far per batch item (9.0 is larger than any LPIPS).
     best = {"lpips_alex": torch.full((B,), 9.0, device="cuda"), "z": se2.spherify(u0.detach()).clone(),
             "step": torch.zeros(B, dtype=torch.long, device="cuda")}
     log = []
     for s in range(steps + 1):
+        # Decode the current latent and compute the loss per item.
         z = se2.spherify(u)
         xh = se2.decode(z, y, a_dec) * 0.5 + 0.5
         l_lp = lp_vgg(xh * 2 - 1, x_tgt * 2 - 1).flatten()
@@ -89,6 +96,7 @@ def search(se2, x_tgt, u0, z0, z_gt, y, steps, lr, mu, a_dec, optimizer="adam", 
         loss = (l_lp + l_l1 + mu * reg).sum()
         if not torch.isfinite(loss):
             raise RuntimeError(f"non-finite loss at step {s}")
+        # Every log_every steps: keep the best z per item (by LPIPS-alex) and log the stats.
         if s % log_every == 0 or s == steps:
             with torch.no_grad():
                 xc = xh.clamp(0, 1)
@@ -104,6 +112,7 @@ def search(se2, x_tgt, u0, z0, z_gt, y, steps, lr, mu, a_dec, optimizer="adam", 
                             "tok_norm_max": tn.max(1).values.tolist()})
         if s == steps:
             break
+        # Update u: Adam, or one Riemannian step (tangent gradient + exp-map back onto the sphere).
         if opt is not None:
             opt.zero_grad(set_to_none=True)
             loss.backward()
@@ -114,6 +123,7 @@ def search(se2, x_tgt, u0, z0, z_gt, y, steps, lr, mu, a_dec, optimizer="adam", 
                 rg = project_tangent(u, g)
                 # step length in arc units: lr * radius * normalised gradient
                 rn = rg.flatten(1).norm(dim=1).clamp_min(1e-12).view(-1, 1, 1)
+                # 0.05: an extra fixed factor that makes the arc step smaller.
                 u.copy_(exp_map(u, -lr * se2.radius * rg / rn * 0.05))
     return best, log
 
@@ -167,12 +177,15 @@ def build_parser():
 
 
 def main():
+    """Run the latent search for every pair x init x mu and save z*, the per-pair results and a summary."""
     args = build_parser().parse_args()
     os.makedirs(osp.join(args.out, "zstar"), exist_ok=True)
     se2 = SE2(args.model, decoder_ckpt=args.decoder_ckpt)
     objs = args.objects or sorted(os.listdir(osp.join(DATA, args.protocol)))
     pairs = build_pairs(args.protocol, objs, args.deltas)
     print(f"{len(pairs)} pairs x inits {args.inits} x mu {args.mus}", flush=True)
+    # Load the renders of all objects and fix one noise point e per object.
+    # why: a fixed e per object (seed * 1000 + index) makes the random init and the re-decoding repeatable.
     views = {obj: load_views(osp.join(DATA, args.protocol, obj)) for obj in objs}
     E = {obj: se2.sample_noise(1, torch.Generator(device="cuda").manual_seed(args.seed * 1000 + i))
          for i, obj in enumerate(objs)}
@@ -181,11 +194,13 @@ def main():
     for init in args.inits:
         for mu in args.mus:
             for b in range(0, len(pairs), args.batch):
+                # One batch of pairs: source and target images, and the noise of each object.
                 chunk = pairs[b:b + args.batch]
                 xs = torch.stack([views[o]["rgb"][i].permute(2, 0, 1) for o, i, j, d in chunk])
                 xt = torch.stack([views[o]["rgb"][j].permute(2, 0, 1) for o, i, j, d in chunk])
                 e = torch.cat([E[o] for o, i, j, d in chunk])
                 with torch.no_grad():
+                    # Encode source (z0) and target (z_gt), then pick the start latent u0 for this init.
                     z0 = se2.encode(xs * 2 - 1)
                     zgt = se2.encode(xt * 2 - 1)
                     if init == "z0":
@@ -198,6 +213,7 @@ def main():
                         u0 = torch.cat([token_warp_init(se2, views[o], i, j, z0[k:k + 1], e[k:k + 1])
                                         for k, (o, i, j, d) in enumerate(chunk)])
                 best, log = search(se2, xt, u0, z0, zgt, None, args.steps, args.lr, mu, args.a_dec, args.optimizer)
+                # Score z*: its decode, the ceiling D(z_gt), the init, and re-decodes at a = 10/20/40 (A6).
                 zs = best["z"]
                 with torch.no_grad():
                     x_star = se2.to01(se2.decode(zs, None, args.a_dec))
@@ -210,6 +226,7 @@ def main():
                     ang_gt, ang_z0 = angle_deg(zs, zgt), angle_deg(zs, z0)
                     ang_z0_gt = angle_deg(z0, zgt)
                     ang_ED = angle_deg(se2.encode(x_star * 2 - 1), zs)  # does E map D(z*) back to z*?
+                # Save each z* (fp16) and one result record per pair.
                 for k, (o, i, j, d) in enumerate(chunk):
                     tag = f"{o}_d{int(d)}_{init}_mu{mu:g}"
                     torch.save(zs[k].half().cpu(), osp.join(args.out, "zstar", tag + ".pt"))
@@ -222,6 +239,7 @@ def main():
                                     "ang_zstar_zgt": ang_gt[k].item(), "ang_zstar_z0": ang_z0[k].item(),
                                     "ang_z0_zgt": ang_z0_gt[k].item(), "ang_ED_zstar": ang_ED[k].item(),
                                     "curve": [{key: (val[k] if isinstance(val, list) else val) for key, val in L.items()} for L in log]})
+                # Grid for the first batch only: source | target | ceiling | z* | re-decoded at a = 20.
                 if b == 0:
                     save_image(torch.cat([xs[:6], xt[:6], x_ceil[:6], x_star[:6], redec[20][:6]]),
                                osp.join(args.out, f"grid_{init}_mu{mu:g}.png"), nrow=min(6, len(chunk)))
@@ -229,6 +247,7 @@ def main():
                 print(f"[{init} mu={mu:g}] {done} runs  {time.time() - t0:.0f}s  "
                       f"last-batch LPIPS z*={m_star_l.mean():.3f} ceil={m_ceil_l.mean():.3f} init={m_init_l.mean():.3f} "
                       f"ang(z*,zgt)={ang_gt.mean():.1f} ang(z0,zgt)={ang_z0_gt.mean():.1f}", flush=True)
+    # Save all records, then the means per init|mu|delta, and print them.
     json.dump({"args": vars(args), "results": results}, open(osp.join(args.out, "results.json"), "w"))
     rows = summarize_results(results)
     json.dump(rows, open(osp.join(args.out, "summary.json"), "w"), indent=1)

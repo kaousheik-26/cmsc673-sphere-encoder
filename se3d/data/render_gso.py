@@ -96,6 +96,7 @@ def iou_vs_syncdreamer(rend, mesh, obj, K):
 
 
 def main():
+    """Render GSO objects for the chosen protocols, or run the axis check, or render the GSO-300 split."""
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--objects", nargs="*", default=None, help="default: all GSO30")
     p.add_argument("--protocols", nargs="+", default=["sd16", "ring32", "dev_orbit", "ext8"])
@@ -108,6 +109,7 @@ def main():
     rend = Renderer()
     K = syncdreamer_K(256)
 
+    # Mode 1: compare each candidate OBJ->world axis against SyncDreamer's masks, then stop
     if args.axis_check:
         res = {}
         for obj in objs:
@@ -123,6 +125,7 @@ def main():
             json.dump(res, f, indent=1)
         return
 
+    # Mode 2: SEVA GSO-300 split, raw meshes with no axis change, SV3D orbit and FOV
     if args.gso300:
         Kv = intrinsics_from_fov(SV3D_FOV, 256)
         for obj in (args.objects or sorted(os.listdir(SEVA_GSO))):
@@ -130,6 +133,7 @@ def main():
             render_object(rend, mesh, protocol_cams("sv3d21"), osp.join(args.out, "sv3d21", obj), Kv, 256)
         print("RENDER_DONE")
         return
+    # Mode 3 (default): GSO30 with the per-object rotation from align_gso30.py (or one fixed axis)
     align = {}
     if args.axis == "aligned":
         align = json.load(open(f"{DATA}/gso30_syncdreamer/alignment.json"))

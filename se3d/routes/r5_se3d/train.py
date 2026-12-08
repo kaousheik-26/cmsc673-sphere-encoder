@@ -84,6 +84,7 @@ def ema_decay(step, ema):
 
 
 def parse_args(argv=None):
+    """Command-line options of the SE3D trainer (argv=None reads sys.argv)."""
     p = argparse.ArgumentParser(description="Train SE3D (see the module docstring).")
     p.add_argument("--objects", nargs="+", default=["0_10005"], help="overfit mode: object names (test = the same objects)")
     p.add_argument("--split", default=None, help="split json {train, test}: train on train, evaluate on held-out test objects")
@@ -134,6 +135,7 @@ def parse_args(argv=None):
 
 
 def main(argv=None):
+    """Train SE3D end to end: load objects and captions, build the model, run the training loop, evaluate and save."""
     a = parse_args(argv)
     from torchvision.utils import save_image
     from se3d.eval.metrics import _lpips_net, lpips, psnr
@@ -163,6 +165,7 @@ def main(argv=None):
 
     @torch.no_grad()
     def enc(x):  # [B, K, 3, H, W] in [0, 1] -> SE2 latents [B, K, 256, 384]
+        """Frozen SE2 encoder for a batch of objects: [B, K, 3, H, W] in [0, 1] -> view latents [B, K, 256, 384]."""
         return se2.encode(x.flatten(0, 1) * 2 - 1).float().view(x.shape[0], x.shape[1], 256, 384)
 
     # ---- model, captions, optimiser ----
@@ -212,6 +215,8 @@ def main(argv=None):
     # ---- evaluation (rank 0) ----
     @torch.no_grad()
     def score(net, dirs, name, n_grid):  # encode -> decode at a = 0; mean PSNR / LPIPS over all views of all objects
+        """Reconstruction test: encode -> decode at angle 0 for every object in dirs; mean PSNR / LPIPS over all views.
+        Also returns image rows (true, SE2 re-draw, ours) of the first n_grid objects for the grid image."""
         ps, ls, rp, rl, rows = [], [], [], [], []
         for i, d in enumerate(dirs):
             x = load_views(d, views).cuda(); zt = enc(x[None])[0]
@@ -228,6 +233,7 @@ def main(argv=None):
 
     @torch.no_grad()
     def evaluate(step):
+        """Evaluate the EMA (or raw) weights: test (and train) reconstruction, plus a grid of samples from fixed noise."""
         net = ema if a.ema > 0 else m
         net.eval(); res = {}
         res["test recon"], rows = score(net, test_eval, "test", 4)
@@ -246,6 +252,7 @@ def main(argv=None):
         return res
 
     def save(step):
+        """Write the full training state to --ckpt (via a temp file, so a crash never leaves a broken file)."""
         ck = {"model": m.state_dict(), "ema": ema.state_dict(), "opt": opt.state_dict(), "step": step, "hist": hist, "best": best,
               "args": vars(a), "views": views, "model_cfg": mcfg}
         if disc is not None:
@@ -272,6 +279,7 @@ def main(argv=None):
                 dist.barrier()
         if step == a.steps:
             break
+        # 1) next batch of objects -> frozen SE2 view latents zt [B, K, 256, 384]
         xt = next(dl)
         c_in = None
         if cond_tab is not None:  # caption per object; dropped to the null embedding with prob --cond_drop
@@ -281,9 +289,11 @@ def main(argv=None):
         xt = xt.cuda(non_blocking=True)  # [B, K, 3, H, W]
         zt = enc(xt)
         B = xt.shape[0]
+        # 2) one noise angle per object, a ~ U[0, 90] deg. Small a = reconstruction, large a = generation from noise
         ad = torch.rand(B, device="cuda") * 90.0
         ad[0] = 0.0  # SE includes the identity angle
         with torch.autocast("cuda", dtype=torch.bfloat16):
+            # 3) encode the K view latents to one object latent, rotate it toward random noise by a, decode at the same a
             z3 = m.encode(zt)
             e = torch.randn_like(z3.float())
             if a.train_rho > 0 and a.arch == "grid":  # ablation: tied noise across view slots
@@ -291,14 +301,18 @@ def main(argv=None):
             e = sph(e)
             zn = rotate_toward(z3.float(), e, ad)
             pred = m.decode(zn, ad, c_in).float()  # [B, K, 256, 384]
+            # 4) losses. w ~ 1 below the cut-off angle (reconstruction losses), w ~ 0 above it (latent consistency)
             w = anchor_w(ad, a.anchor_c)
             l_lat = ((pred - zt).abs().mean(dim=(1, 2, 3)) * w).sum() / w.sum().clamp_min(1e-6)  # SE2 latents have RMS 1 per entry
+            # image loss on only --img_views random views per object: decoding all K views with SE2 costs too much memory
             vi = torch.stack([torch.randperm(K, device="cuda")[:a.img_views] for _ in range(B)])  # views for the image loss
             pv = torch.stack([pred[b, vi[b]] for b in range(B)]).flatten(0, 1)
             xv = torch.stack([xt[b, vi[b]] for b in range(B)]).flatten(0, 1)
             xh = se2.decode(pv, None, 0.0).float() * 0.5 + 0.5
             wi = w.repeat_interleave(a.img_views)
             l_img = (((xh - xv).abs().mean(dim=(1, 2, 3)) + lp(xh * 2 - 1, xv * 2 - 1).flatten()) * wi).sum() / wi.sum().clamp_min(1e-6)
+            # latent consistency: re-encoding the decoded views must give the same object latent.
+            # why: the sampler re-encodes its own outputs, so the encoder must accept them
             v = m.encode(pred)
             l_con = ((1 - F.cosine_similarity(v.flatten(1).float(), z3.flatten(1).float().detach(), dim=1)) * (1 - w)).sum() / (1 - w).sum().clamp_min(1e-6)
             loss = l_lat + l_img + a.lat_con * l_con
@@ -323,6 +337,7 @@ def main(argv=None):
                     for q in disc.parameters():
                         q.requires_grad_(True)
                     loss = loss + a.gan_w * l_g
+        # 5) optimiser step: learning-rate schedule, gradient average over GPUs, gradient clipping
         for pg in opt.param_groups:
             pg["lr"] = lr_at(step, a.lr, a.min_lr, a.warmup, a.steps)
         opt.zero_grad(set_to_none=True)

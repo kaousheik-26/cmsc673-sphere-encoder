@@ -78,14 +78,17 @@ def mean_over_objects(rows, first_obj):
 
 
 def main():
+    """Fit a GS to the GT train views of each object, score the three view splits and write metrics.json."""
     args = build_parser().parse_args()
     objs = args.objects or sorted(os.listdir(osp.join(DATA, "ring32")))
     os.makedirs(args.out, exist_ok=True)
     rows = {}
     for obj in objs:
+        # Views: ring32 even = train (sd16 cameras), ring32 odd = interleaved holdout, ext8 = extrapolated holdout
         tr = load_views(osp.join(DATA, "ring32", obj), list(range(0, 32, 2)))
         te = load_views(osp.join(DATA, "ring32", obj), list(range(1, 32, 2)))
         ex = load_views(osp.join(DATA, "ext8", obj))
+        # Init points from the GT depth of the train views, fit, then score every split
         xyz, rgb = points_from_views(tr["rgb"], tr["depth"], tr["alpha"], tr["w2c"], tr["K"], stride=2)
         gs = fit_gs(tr["rgb"], tr["w2c"], tr["K"], xyz, rgb, iters=args.iters,
                     lpips_weight=args.lpips_weight)

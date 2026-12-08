@@ -71,6 +71,7 @@ def method_name(spec, tag="", shard=0, nshard=1):
 
 
 def main(argv=None):
+    """Sample every method in --methods and score it with the same protocol (realism + 3DGS consistency); save samples and scores."""
     p = argparse.ArgumentParser(description="Sample + score SE3D methods with one fixed protocol (see the module docstring).")
     p.add_argument("--methods", required=True, help="comma-separated method specs")
     p.add_argument("--out", required=True)
@@ -99,6 +100,7 @@ def main(argv=None):
     dec = lambda zv: torch.cat([se2.to01(se2.decode(c, None, a.dec_angle)) for c in zv.split(12)]).clamp(0, 1)
     feat = lambda x01: realism_features(se2, x01)
 
+    # realism bank + threshold tau, built once and cached (all jobs share it, so scores are comparable)
     if osp.exists(BANK):
         bk = torch.load(BANK, map_location="cuda"); bank, tau = bk["bank"], bk["tau"]
     else:  # build once, shared by all jobs
@@ -119,11 +121,13 @@ def main(argv=None):
     seeds = [a.seed0 + i for i in IDX]
 
     def heldout_names():  # basenames of this job's held-out objects (the prompts of cond / gsc)
+        """Object names of this job's share of the fixed held-out list (their captions are the prompts)."""
         names = [osp.basename(d) for d in heldout_objects(json.load(open(a.split))["test"], a.n)]
         return [names[i] for i in IDX]
 
     @torch.no_grad()
     def sample(spec, seeds):  # -> [len(seeds), 12, 3, 256, 256] in [0, 1]
+        """Make the 12-view images of all seeds with one method spec -> [N, 12, 3, 256, 256] in [0, 1]."""
         kind, *r = spec.split(":")
         if kind == "from":
             return torch.load(osp.join(r[0], "samples.pt"))["x"].float().cuda() / 255
@@ -169,6 +173,7 @@ def main(argv=None):
             xs.append(ren if final == "gs" else x)
         return torch.stack(xs)
 
+    # score every method with the same protocol: realism of 4 views, then 3DGS fits on 8 and on all 12 views
     for spec in a.methods.split(","):
         name = method_name(spec, a.tag, a.shard, a.nshard)
         od = osp.join(a.out, name); os.makedirs(od, exist_ok=True)
@@ -187,6 +192,7 @@ def main(argv=None):
                              "heldout_lpips": 1.0, "full12_psnr": 0.0, "heldout_mpsnr": 0.0, "full12_mpsnr": 0.0, "blank": True})
                 R8.append(torch.zeros(4, 3, 256, 256, dtype=torch.uint8)); R12.append(torch.zeros(12, 3, 256, 256, dtype=torch.uint8))
                 continue
+            # 3D consistency: fit on 8 views and test on the 4 held-out views; fit on all 12 to see how well one 3D object explains them
             g8, _ = fit_views(x, Wc, K, TR, a.iters)
             g12, _ = fit_views(x, Wc, K, list(range(12)), a.iters)
             with torch.no_grad():

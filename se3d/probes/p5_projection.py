@@ -48,6 +48,7 @@ def warped_inputs(v, j):
 
 
 def main():
+    """Iterate SE2 projection on warped inputs for each a, score every iteration and save metrics, grid and curves."""
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--model", default="large-fdlite-256")
     p.add_argument("--objects", nargs="*", default=DEV_GSO)
@@ -64,7 +65,8 @@ def main():
         ref.append(load_views(osp.join(DATA, "ring32", obj))["rgb"].permute(0, 3, 1, 2))
     f_ref = inception_features(torch.cat(ref))
 
-    samples = []  # (obj, az, x0, gt, alpha_gt, known, gen)
+    # Build one warped + pre-filled input per (object, target azimuth)
+    samples = []  # (obj, oi, az, x0, gt, alpha_gt, known, gen)
     for oi, obj in enumerate(args.objects):
         v = load_views(osp.join(DATA, "dev_orbit", obj))
         azs = [fr["azimuth"] for fr in v["frames"]]
@@ -73,6 +75,7 @@ def main():
             x0, known, gen = warped_inputs(v, j)
             samples.append((obj, oi, az, x0.permute(2, 0, 1), v["rgb"][j].permute(2, 0, 1), v["alpha"][j], known, gen))
 
+    # Batch all samples; KN = known-pixel mask, HO = hole mask; one noise per object (same seed for its targets)
     X0 = torch.stack([s[3] for s in samples])
     GT = torch.stack([s[4] for s in samples])
     KN = torch.stack([s[6] for s in samples]).float()
@@ -81,6 +84,10 @@ def main():
                    for s in samples])
 
     def score(x):
+        """Metrics of a batch x [B,3,H,W] in [0,1] against GT: LPIPS / PSNR (all, known, holes) and KID.
+
+        For LPIPS on holes, pixels outside the holes are set to white in both images.
+        """
         return {
             "lpips": lpips(x, GT).mean().item(),
             "lpips_hole": lpips(x * HO[:, None] + (1 - HO[:, None]), GT * HO[:, None] + (1 - HO[:, None])).mean().item(),
@@ -92,6 +99,7 @@ def main():
 
     res = {"iter0": score(X0)}
     print("iter0", res["iter0"], flush=True)
+    # For each a: start again from the warp and apply x <- D(rotate(E(x), e, a)) args.iters times
     finals = {}
     for a in ALPHAS:
         x = X0.clone()
@@ -113,6 +121,7 @@ def main():
     grid = torch.stack(cols, 1).flatten(0, 1)
     save_image(grid, osp.join(args.out, "grid.png"), nrow=len(cols))
 
+    # Curves: metric vs iteration, one line per a (iteration 0 = the pre-filled warp)
     import matplotlib
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt

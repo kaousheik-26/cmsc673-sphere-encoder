@@ -59,18 +59,22 @@ def build_parser():
 
 
 def main():
+    """Run the latent search for one part of the object list and save the results to part{i}.pt."""
     args = build_parser().parse_args()
     os.makedirs(args.out, exist_ok=True)
+    # Skip parts that are already done (safe re-submit).
     dst = osp.join(args.out, f"part{args.part}.pt")
     if osp.exists(dst):
         print("exists", dst, "R2S_DONE")
         return
+    # This part takes every n_parts-th object, starting at index part; keep objects with all target views.
     allo = [l.strip() for l in open(args.list) if l.strip()]
     objs = allo[args.part::args.n_parts]
     objs, W, K = select_objects(objs, args.targets)
     print(f"part {args.part}: {len(objs)} objects x {len(args.targets)} targets, {args.steps} steps", flush=True)
     se2 = SE2("large-fdlite-256")
     V = len(args.targets)
+    # One search per (object, target view) pair; results go into fp16 buffers on the CPU.
     pairs = [(oi, vi) for oi in range(len(objs)) for vi in range(V)]
     T_, C_ = se2.latent_shape
     Z0 = torch.zeros(len(objs), T_, C_, dtype=torch.float16)
@@ -81,16 +85,19 @@ def main():
     img = lambda o, k: torch.tensor(load_rgba_white(osp.join(o, json.load(open(osp.join(o, "cameras.json")))["frames"][k]["file"]))[0]).permute(2, 0, 1)
     t0 = time.time()
     for b in range(0, len(pairs), args.batch):
+        # Load source and target images of the batch and encode them.
         ch = pairs[b:b + args.batch]
         xs = torch.stack([img(objs[oi], 0) for oi, vi in ch]).cuda()
         xt = torch.stack([img(objs[oi], args.targets[vi]) for oi, vi in ch]).cuda()
         with torch.no_grad():
             z0 = se2.encode(xs * 2 - 1)
             zg = se2.encode(xt * 2 - 1)
+        # Search from z0 with a pull toward z0 (mu), then score z* and the ceiling D(z_gt) with LPIPS.
         best, _ = search(se2, xt, z0, z0, zg, None, args.steps, 1e-2, args.mu, 0.0, log_every=50)
         with torch.no_grad():
             ls = lpips(se2.to01(se2.decode(best["z"], None, 0.0)), xt).flatten()
             lc = lpips(se2.to01(se2.decode(zg, None, 0.0)), xt).flatten()
+        # Store the batch results at their object / view slots.
         for k, (oi, vi) in enumerate(ch):
             Z0[oi] = z0[k].half().cpu()
             ZS[oi, vi] = best["z"][k].half().cpu()
@@ -99,6 +106,7 @@ def main():
         if (b // args.batch) % 10 == 0:
             done = b + len(ch)
             print(f"{done}/{len(pairs)} pairs {time.time() - t0:.0f}s  LPIPS z* {ls.mean():.3f} ceiling {lc.mean():.3f}", flush=True)
+    # why: write to .tmp then rename, so a killed job never leaves a half-written part (it would be skipped).
     torch.save({"objs": objs, "tgt_views": args.targets, "z0": Z0, "zstar": ZS, "zgt": ZG,
                 "w2c": torch.tensor(np.stack(W)), "K": torch.tensor(np.stack(K)),
                 "lpips_zstar": LS, "lpips_ceiling": LC, "steps": args.steps, "mu": args.mu}, dst + ".tmp")

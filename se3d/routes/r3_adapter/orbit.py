@@ -96,6 +96,7 @@ def build_parser():
 
 
 def main():
+    """One photo -> 24 views around the object; score them against renders of the true mesh and write a video."""
     args = build_parser().parse_args()
     meta = json.load(open(osp.join(args.root, args.object, "cameras.json")))
     fr = meta["frames"]
@@ -104,6 +105,7 @@ def main():
     ca = load_train_args(args.adapter)
     s = camera_scale(W_all[args.src_view], W_all, ca.get("cam_norm", "all_views"))  # same normalisation as training
 
+    # 24 target cameras around the object (every 15 deg) at elevation --elev, radius 1.5
     K = syncdreamer_K(256)
     azs = np.arange(0, 360, 15.0)
     W_t = [orbit_w2c(a, args.elev, 1.5) for a in azs]
@@ -120,6 +122,7 @@ def main():
         w_tgt = torch.tensor(np.stack([to_source_frame(w, T0, s) for w in W_t]), dtype=torch.float32, device="cuda")
         e = se2.sample_noise(1, torch.Generator(device="cuda").manual_seed(0))
         pred = predict_views(se2, net, tok, Ks, w_src, Kt, w_tgt, e, args.alpha)
+    # ground truth: render the true GSO mesh from the same cameras
     rend = Renderer()
     mesh = TexturedMesh(f"{GSO_RAW}/{args.object}/meshes/model.obj", axis=np.eye(3))
     gt = torch.stack([rend.render(mesh, K, w, 256, 256)["rgb"].permute(2, 0, 1) for w in W_t])

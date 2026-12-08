@@ -62,6 +62,7 @@ def summarise(per_row):
 
 @torch.no_grad()
 def main():
+    """Evaluate on held-out scenes: baselines (LVSM, SE2 re-draw, copy input) and each of our runs on the same fixed samples."""
     args = build_parser().parse_args()
     order = (open(args.scene_list).read().split() if args.scene_list
              else open(osp.join(PREP_ROOT, "scenes.txt")).read().split()[args.first:args.first + args.n])
@@ -71,12 +72,14 @@ def main():
     keep = [i for i, sc in enumerate(scenes) if len(sc["c2w"]) - 1 >= gap]  # scenes too short for the gap are skipped
     ids, scenes = [ids[i] for i in keep], [scenes[i] for i in keep]
     ds = SceneViews(scenes, 6, gap, gap, seed=7)  # seed: the same samples for every model
+    # the same fixed samples (2 inputs + 6 targets) for every method, so all rows are comparable
     items = [ds[j] for j in sample_order(len(scenes), args.samples)]
     print(f"{len(scenes)} unseen scenes, {len(items)} samples", flush=True)
     se2 = SE2("large-fdlite-256")
     lp_ps = {}  # row -> scene -> {"psnr": [...], "lpips": [...]}
 
     def score(name, xh, gt, sc):
+        """Add the per-view PSNR / LPIPS of prediction xh vs truth gt to row `name`, scene `sc`."""
         d = lp_ps.setdefault(name, {})
         d.setdefault(sc, {"psnr": [], "lpips": []})
         d[sc]["psnr"] += psnr(xh, gt).flatten().tolist()
@@ -111,6 +114,7 @@ def main():
             score(name, se2.to01(se2.decode(se2.spherify(z))), x[0, 2:], ids[it["scene"]])
         del net
 
+    # mean over scenes, write the json and print one line per method
     res = summarise(lp_ps)
     for name in res:
         print(f"{name:45s} {res[name]['psnr']:6.2f} dB  LPIPS {res[name]['lpips']:.3f}", flush=True)

@@ -48,12 +48,15 @@ class Objects(torch.utils.data.Dataset):
     (used to look up the object's caption embedding)."""
 
     def __init__(self, dirs, views, ret_idx=False):
+        """dirs: object folders; views: G-Objaverse view ids to load; ret_idx: also return the item index."""
         self.dirs, self.views, self.ret_idx = dirs, views, ret_idx
 
     def __len__(self):
+        """Number of objects."""
         return len(self.dirs)
 
     def __getitem__(self, i):
+        """Views of object i [V, 3, H, W] in [0, 1] (and i when ret_idx)."""
         x = load_views(self.dirs[i], self.views)
         return (x, i) if self.ret_idx else x
 

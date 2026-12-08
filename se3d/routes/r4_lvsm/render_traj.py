@@ -125,6 +125,7 @@ def build_parser():
 
 
 def main():
+    """Render 5 new camera paths (path, pan, dolly, orbit, spiral) for each scene from its 2 input views."""
     a = build_parser().parse_args()
     # heavy imports here: the camera helpers above stay importable without the SE2 / video stack
     from se3d.eval.gs_video import write_panels
@@ -139,6 +140,7 @@ def main():
     net = LVSMSphere(); net.load_state_dict(torch.load(osp.join(a.run, "model_last.pt"), map_location="cpu", weights_only=True)); net = net.cuda().eval()
     for k, sid in enumerate(a.scenes):
         sc = load_prepped(osp.join(PREP_ROOT, sid), preload=False, stride=a.frame_stride)
+        # pick the 2 input frames and normalise cameras exactly like training (checked by the assert below)
         ia, ib, ref_idx = reference_frames(len(sc["c2w"]), a.gap)
         inv, s = norm_transform(sc["c2w"][ref_idx])
         cin = apply(inv, s, sc["c2w"][[ia, ib]])
@@ -147,6 +149,7 @@ def main():
         K = sc["K"][[ia]]
         rin = plucker(cin, K.expand(2, 4))[None].cuda()
         panels = [("input view 1", x[0, :1].expand(a.frames, -1, -1, -1).cpu()), ("input view 2", x[0, 1:].expand(a.frames, -1, -1, -1).cpu())]
+        # one video panel per camera path; every frame is a new view predicted from the same 2 inputs
         for name, traj in trajectories(cin[0], cin[1], a.frames).items():
             imgs = []
             with torch.no_grad():

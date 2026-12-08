@@ -117,6 +117,7 @@ def build_parser():
 
 
 def main():
+    """One photo -> views on 5 rings -> 3D Gaussian splat -> smooth 360-degree path; score direct and splat views vs the true mesh."""
     args = build_parser().parse_args()
     meta = json.load(open(osp.join(args.root, args.object, "cameras.json")))
     fr = meta["frames"]
@@ -138,6 +139,7 @@ def main():
 
     @torch.no_grad()
     def generate(W_list):
+        """Predict the views of cameras W_list from the one input photo -> [N, 3, 256, 256] in [0, 1]."""
         tok = se2.encode_tokens(x_src * 2 - 1)
         w_tgt = torch.tensor(np.stack([to_source_frame(w, T0, s) for w in W_list]), dtype=torch.float32, device="cuda")
         return predict_views(se2, net, tok, Ks, w_src, Kt, w_tgt, e, args.alpha)
@@ -162,6 +164,7 @@ def main():
         xyz, col = visual_hull_points(imgs, w2c_fit, Kt)
         gs = fit_gs(imgs, w2c_fit, Kt, xyz, col, iters=args.gs_iters, sh_degree=args.sh_degree, lpips_weight=args.gs_lpips)
         rendered[f"gs_clean{k + 1}_a{a:g}"] = render_views(gs, W_path, Kt)
+    # ground truth: render the true mesh along the same path, then score every row
     rend = Renderer()
     mesh_path, axis = gt_mesh_source(meta, args.object)
     mesh = TexturedMesh(mesh_path, axis=axis)

@@ -120,6 +120,7 @@ class PRoPEAttention(nn.Module):
     on the other half (see the module docstring). Head dim must be a multiple of 8."""
 
     def __init__(self, width, heads):
+        """width: model width; heads: attention heads (head dim = width // heads, a multiple of 8)."""
         super().__init__()
         assert width % heads == 0
         self.h, self.dh = heads, width // heads
@@ -138,6 +139,7 @@ class PRoPEAttention(nn.Module):
         nb = c // 4  # number of 4-d blocks in the camera half
 
         def cam(t, M):  # apply the per-token 4x4 matrix M [B,N,4,4] to every 4-d block of t [B,h,N,c]
+            """Apply the per-token 4x4 camera matrix M [B, N, 4, 4] to every 4-d block of t [B, h, N, c] (the PRoPE camera half)."""
             tb = t.reshape(B, self.h, N, nb, 4)
             return torch.einsum("bnij,bhnkj->bhnki", M, tb).reshape(B, self.h, N, c)
 
@@ -158,6 +160,7 @@ class Block(nn.Module):
     """Pre-norm transformer block: PRoPE attention + GELU MLP, both residual."""
 
     def __init__(self, width, heads, mlp_ratio=4.0):
+        """width, heads: as in PRoPEAttention; mlp_ratio: MLP hidden size = mlp_ratio * width."""
         super().__init__()
         self.n1, self.n2 = nn.LayerNorm(width), nn.LayerNorm(width)
         self.attn = PRoPEAttention(width, heads)
@@ -180,6 +183,7 @@ class LatentAdapter(nn.Module):
     """
 
     def __init__(self, token_dim=384, width=512, depth=8, heads=8, grid=16, image_size=256, use_prope=True):
+        """Build the token projection, the transformer blocks and the output head (see the class docstring for the arguments)."""
         super().__init__()
         self.grid, self.patch, self.img = grid, image_size // grid, image_size
         self.use_prope = use_prope
@@ -231,6 +235,7 @@ class MixerBlock(nn.Module):
     """MLP-Mixer block: optional token-mixing MLP across the grid, then a channel MLP."""
 
     def __init__(self, width, n_tokens, token_mixing=True, mlp_ratio=4.0):
+        """width: channels; n_tokens: tokens in the grid; token_mixing: add the MLP across tokens; mlp_ratio: channel MLP size."""
         super().__init__()
         self.token_mixing = token_mixing
         if token_mixing:
@@ -255,6 +260,7 @@ class LatentMLP(nn.Module):
     Only the first source view is used."""
 
     def __init__(self, token_dim=384, width=384, depth=4, grid=16, image_size=256, kind="mixer"):
+        """Build the per-token input projection, the blocks of the chosen kind and the output head."""
         super().__init__()
         self.grid, self.patch, self.img = grid, image_size // grid, image_size
         n = grid * grid

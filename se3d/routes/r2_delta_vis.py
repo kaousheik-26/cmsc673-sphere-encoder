@@ -51,34 +51,42 @@ def build_parser():
 
 
 def main():
+    """Run the trained latent-move model on unseen objects and save a grid, a video and a summary for the best ones."""
     args = build_parser().parse_args()
     os.makedirs(args.out, exist_ok=True)
+    # Build the model from its saved config and load the weights.
     cfg = json.load(open(osp.join(args.model_dir, "config.json")))["args"]
     net = build_move_net(cfg).cuda().eval()
     net.load_state_dict(torch.load(args.weights or osp.join(args.model_dir, "model_best.pt"), map_location="cpu", weights_only=True))
     se2 = SE2("large-fdlite-256")
+    # why: take the last objects of the part; the unseen split of r2_delta_scale is the last objects of the run.
     objs = torch.load(args.part, weights_only=False)["objs"][-args.candidates:]
     res = []
     for o in objs:
+        # Load the cameras and images of the source (view 0) and all targets.
         fr = json.load(open(osp.join(o, "cameras.json")))
         meta, fr = fr, fr["frames"]
         idx = [0] + args.targets
         W = np.stack([np.array(fr[i]["w2c"], dtype=np.float64) for i in idx])
         K = torch.tensor(np.stack([np.array(fr[i].get("K", meta.get("K")), dtype=np.float64) for i in idx]), dtype=torch.float32).cuda()
+        # Same camera normalisation as in training: relative to the source, source at distance 1.
         rel = torch.tensor(normalise_cameras(W, 0, mode="src_dist")[0], dtype=torch.float32).cuda()
         x = torch.stack([torch.tensor(load_rgba_white(osp.join(o, fr[i]["file"]))[0]).permute(2, 0, 1) for i in idx]).cuda()
         with torch.no_grad():
+            # Predict all targets in one pass and decode; "copy" decodes z0 unchanged for every target.
             z0 = se2.encode(x[:1] * 2 - 1)
             pred = net(z0[None], K[None, :1], rel[None, :1], K[None, 1:], rel[None, 1:])[0].float()
             ours = se2.to01(se2.decode(se2.spherify(pred), None, 0.0))
             copy = se2.to01(se2.decode(z0, None, 0.0)).expand_as(ours)
             lo, lc = lpips(ours, x[1:]).flatten(), lpips(copy, x[1:]).flatten()
         res.append({"obj": o, "ours": lo.mean().item(), "copy": lc.mean().item(), "x": x.cpu(), "y": ours.cpu()})
+    # Show the objects with the largest gain over copy first.
     res.sort(key=lambda r: r["ours"] - r["copy"])
     order = ring_order(args.targets)
     summ = []
     for r in res[:args.show]:
         name = osp.basename(r["obj"])
+        # col(t) -> (true, ours) for view t; view 0 (the input) shows the input in both rows.
         col = lambda t: (r["x"][0], r["x"][0]) if t == 0 else (r["x"][1 + args.targets.index(t)], r["y"][args.targets.index(t)])
         true_row = torch.stack([col(t)[0] for t in order])
         ours_row = torch.stack([col(t)[1] for t in order])

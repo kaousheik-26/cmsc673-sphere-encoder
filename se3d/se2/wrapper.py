@@ -126,6 +126,8 @@ class SE2:
         workspace=DEFAULT_WORKSPACE,
         decoder_ckpt=None,
     ):
+        """Build the model from cfg.json, load the latest checkpoint (strict), freeze it and cache its shapes."""
+        # Build the architecture from the saved training config
         self.exp_dir = resolve_exp_dir(name_or_dir, workspace)
         with open(osp.join(self.exp_dir, "cfg.json")) as fio:
             self.cfg = json.load(fio)
@@ -133,6 +135,7 @@ class SE2:
         args.use_qk_norm = self.cfg.get("use_qk_norm", False)
         model = build_model(args, for_train=False)
 
+        # Load weights on CPU without torch.distributed; strict, so a wrong config fails here and not later
         self.ckpt_path = _latest_ckpt(self.exp_dir)
         ckpt = torch.load(self.ckpt_path, map_location="cpu", weights_only=True)
         key = "ema_model" if (use_ema and "ema_model" in ckpt) else "model"
@@ -148,6 +151,7 @@ class SE2:
             msg = model.decoder.load_state_dict(dsd, strict=True)
             assert not msg.missing_keys and not msg.unexpected_keys, msg
 
+        # Frozen model (no parameter gradients); gradients can still flow to the inputs
         self.model = model.to(device).eval().requires_grad_(False)
         self.device = torch.device(device)
         self.amp_dtype = amp_dtype

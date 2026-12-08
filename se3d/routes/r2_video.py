@@ -45,7 +45,9 @@ def build_parser():
 
 
 def main():
+    """Search latents at ring cameras for one object, fit a 3D splat to the decodes, write video, grid and metrics."""
     args = build_parser().parse_args()
+    # Load the input photo and the GSO mesh (renders the true views).
     meta = json.load(open(osp.join(args.root, args.object, "cameras.json")))
     K = syncdreamer_K(256)
     Kt = torch.tensor(K, dtype=torch.float32, device="cuda")
@@ -55,26 +57,32 @@ def main():
     rend = Renderer()
     mesh = TexturedMesh(f"{GSO_RAW}/{args.object}/meshes/model.obj", axis=np.eye(3))
     render = lambda W: torch.stack([rend.render(mesh, K, w, 256, 256)["rgb"].permute(2, 0, 1) for w in W])
+    # Ring cameras (radius 1.5) at each elevation, and their true renders (the search targets).
     W_fit = [orbit_w2c(a, el, 1.5) for el in args.rings for a in np.arange(0, 360, args.az_step)]
     gt_fit = render(W_fit)
     with torch.no_grad():
         z0 = se2.encode(x_src * 2 - 1)
+    # ORACLE search: from z0 toward each true ring view, 8 cameras per batch.
     dec = []
     for i in range(0, len(W_fit), 8):
         xt = gt_fit[i:i + 8]
         B = xt.shape[0]
         zb = z0.expand(B, *z0.shape[1:]).contiguous()
+        # z_gt is only logged inside search, so z0 is passed in its place.
         best, _ = search(se2, xt, zb, zb, zb, None, args.steps, 1e-2, args.mu, 0.0, log_every=50)
         with torch.no_grad():
             dec.append(se2.to01(se2.decode(best["z"], None, 0.0)))
         print(f"searched {i + B}/{len(W_fit)}", flush=True)
     dec = torch.cat(dec)
+    # Score the decodes vs the true ring views.
     ring = {"psnr": float(np.mean([psnr(dec[i:i + 1], gt_fit[i:i + 1]).item() for i in range(len(W_fit))])),
             "lpips": float(np.mean([lpips(dec[i:i + 1], gt_fit[i:i + 1]).item() for i in range(len(W_fit))]))}
+    # Fit a 3D splat to the decodes, starting from visual-hull points.
     imgs = dec.permute(0, 2, 3, 1).contiguous()
     w2c_fit = torch.tensor(np.stack(W_fit), dtype=torch.float32, device="cuda")
     xyz, col = visual_hull_points(imgs, w2c_fit, Kt)
     gs = fit_gs(imgs, w2c_fit, Kt, xyz, col, iters=args.gs_iters, sh_degree=args.sh_degree)
+    # Render the splat on a smooth 360 deg path (8 cameras per batch) and score it vs the true renders.
     W_path = [orbit_w2c(a, args.path_elev, 1.5) for a in np.linspace(0, 360, args.frames, endpoint=False)]
     gt = render(W_path)
     with torch.no_grad():
@@ -82,6 +90,7 @@ def main():
                          for i in range(0, len(W_path), 8)]).permute(0, 3, 1, 2).clamp(0, 1)
     path = {"psnr": float(np.mean([psnr(gsr[i:i + 1], gt[i:i + 1]).item() for i in range(len(W_path))])),
             "lpips": float(np.mean([lpips(gsr[i:i + 1], gt[i:i + 1]).item() for i in range(len(W_path))]))}
+    # Save metrics, the video, and a grid (true / decoded) of every 4th camera of the first ring.
     json.dump({"object": args.object, "mu": args.mu, "steps": args.steps, "ring_searched": ring, "path_gs": path},
               open(args.out + ".json", "w"), indent=1)
     write_panels(args.out + ".mp4", [("input photo", x_src), ("true view", gt), ("latent search (uses true view) -> 3D splat", gsr)])

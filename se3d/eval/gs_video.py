@@ -16,9 +16,14 @@ import torch.nn.functional as F
 
 @torch.no_grad()
 def visual_hull_points(images, w2cs, K, res=128, bound=0.55, frac=0.8, thr=0.08, max_pts=80_000):
-    """images [N,H,W,3] in [0,1] (white background), w2cs [N,4,4], K [3,3] -> xyz [P,3], rgb [P,3]."""
+    """images [N,H,W,3] in [0,1] (white background), w2cs [N,4,4], K [3,3] -> xyz [P,3], rgb [P,3].
+
+    res: grid points per axis in the cube [-bound, bound]^3; thr: min distance from white for a foreground pixel;
+    frac: share of the seeing views that must see foreground; max_pts: random cap on the output size.
+    """
     dev = images.device
     N, H, W, _ = images.shape
+    # Regular 3-D grid of candidate points and a foreground mask per view
     g = torch.linspace(-bound, bound, res, device=dev)
     xyz = torch.stack(torch.meshgrid(g, g, g, indexing="ij"), -1).view(-1, 3)
     fg = ((1 - images).amax(-1) > thr).float()  # [N,H,W]
@@ -28,6 +33,8 @@ def visual_hull_points(images, w2cs, K, res=128, bound=0.55, frac=0.8, thr=0.08,
     hits = torch.zeros(xyz.shape[0], device=dev)
     seen = torch.zeros(xyz.shape[0], device=dev)
     col = torch.zeros(xyz.shape[0], 3, device=dev)
+    # Per view: project every point, count it as seen if it is in the image and in front of the camera,
+    # count a hit if it lands on foreground, and add the image colour there
     for i in range(N):
         pc = xyz @ w2cs[i, :3, :3].T + w2cs[i, :3, 3]
         uv = pc @ K.T
@@ -39,6 +46,7 @@ def visual_hull_points(images, w2cs, K, res=128, bound=0.55, frac=0.8, thr=0.08,
         seen += inside.float()
         hits += inside.float() * (f > 0.5).float()
         col += inside.float()[:, None] * (f > 0.5).float()[:, None] * c
+    # Keep points that are foreground in at least `frac` of the views that see them; colour = mean over hits
     keep = (seen > 0) & (hits >= frac * seen)
     xyz, rgb = xyz[keep], (col[keep] / hits[keep, None].clamp_min(1)).clamp(0, 1)
     if xyz.shape[0] > max_pts:
@@ -49,13 +57,18 @@ def visual_hull_points(images, w2cs, K, res=128, bound=0.55, frac=0.8, thr=0.08,
 
 
 def write_panels(path, panels, fps=24):
-    """panels: list of (label, frames) with frames [T,3,H,W] in [0,1] (T=1: held still)."""
+    """Write an mp4 to `path`; each frame puts the panels side by side with their label above.
+
+    panels: list of (label, frames) with frames [T,3,H,W] in [0,1] (T=1: held still).
+    All panels use the size of the first panel.
+    """
     import imageio.v2 as iio
     from PIL import Image, ImageDraw
 
     T = max(f.shape[0] for _, f in panels)
     H, W = panels[0][1].shape[-2:]
     gap, top = 6, 24
+    # why: macro_block_size=2 lets odd-sized frames pass without imageio resizing them to a multiple of 16
     w = iio.get_writer(path, fps=fps, codec="libx264", quality=8, macro_block_size=2, pixelformat="yuv420p")
     for t in range(T):
         F_ = Image.new("RGB", (len(panels) * (W + gap) - gap, H + top), "white")

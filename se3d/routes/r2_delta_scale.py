@@ -35,6 +35,7 @@ from se3d.se2.wrapper import SE2
 
 def load_parts(d):
     """Concatenate the part*.pt files of one r2_search_scale run (in part order) into one dict."""
+    # why: sort by the part number (not by name), so part10 comes after part9 and objects keep their order.
     P = [torch.load(f, weights_only=False) for f in sorted(glob.glob(osp.join(d, "part*.pt")), key=lambda f: int(f.split("part")[-1][:-3]))]
     cat = lambda k: torch.cat([p[k] for p in P])
     objs = sum([p["objs"] for p in P], [])
@@ -52,6 +53,7 @@ def load_many(dirs):
         for k in ("zstar", "zgt", "lpips_zstar", "lpips_ceiling"):
             c[k] = torch.cat([c[k], o[k]], 1)
         for k in ("w2c", "K"):
+            # Cameras: index 0 is the shared source, so append only the target cameras of the next run.
             c[k] = torch.cat([c[k], o[k][:, 1:]], 1)
     return c
 
@@ -95,16 +97,20 @@ def build_parser():
 
 
 def main():
+    """Train the latent-move model on the large search run and save the best model by unseen-object LPIPS."""
     args = build_parser().parse_args()
     os.makedirs(args.out, exist_ok=True)
+    # Load the search parts: latents, cameras and LPIPS of every object and camera step.
     c = load_many(args.parts)
     O, V = len(c["objs"]), len(c["tgt_views"])
     print(f"{O} objects x {V} camera steps", flush=True)
     se2 = SE2("large-fdlite-256")
     T, C = se2.latent_shape
+    # why: cameras relative to the source, source at distance 1, so the model sees only the camera change.
     W = c["w2c"].numpy()
     rel = torch.tensor(np.stack([normalise_cameras(W[o], 0, mode="src_dist")[0] for o in range(O)]), dtype=torch.float32)
     K = c["K"].float()
+    # Split objects, build the model (optionally from --init), save the config.
     tr, te, ev = split_indices(O, args.n_test, args.max_train, args.n_eval)
     tgt = c[args.target]
     a = {"arch": args.arch, "width": args.width, "depth": args.depth, "heads": args.heads}
@@ -113,24 +119,28 @@ def main():
         net.load_state_dict(torch.load(args.init, map_location="cpu", weights_only=True))
     json.dump({"args": {**vars(args), **a, "cam_norm": "src_dist"}}, open(osp.join(args.out, "config.json"), "w"), indent=1)
     print(f"model {args.arch} {sum(q.numel() for q in net.parameters()) / 1e6:.1f}M, train objects {len(tr)}", flush=True)
+    # AdamW with a one-cycle LR schedule (3% warm-up).
     opt = torch.optim.AdamW(net.parameters(), lr=args.lr, weight_decay=0.05, betas=(0.9, 0.95))
     sched = torch.optim.lr_scheduler.OneCycleLR(opt, max_lr=args.lr, total_steps=args.steps, pct_start=0.03)
     lp = _lpips_net("vgg", "cuda") if args.img_weight > 0 else None
     frames = {}
 
     def image(o, k):
+        """True view k of object o as a [3,H,W] tensor on white; camera json files are cached per object."""
         d = c["objs"][o]
         if d not in frames:
             frames[d] = json.load(open(osp.join(d, "cameras.json")))["frames"]
         return torch.tensor(load_rgba_white(osp.join(d, frames[d][k]["file"]))[0]).permute(2, 0, 1)
 
     def forward(idx):
+        """Predict the target tokens for objects idx at all V camera steps -> [B,V,T,C] (not yet spherified)."""
         i = torch.tensor(idx)
         z0 = c["z0"][i].float().cuda()[:, None]
         return net(z0, K[i, :1].cuda(), rel[i, :1].cuda(), K[i, 1:].cuda(), rel[i, 1:].cuda()).float()  # [B,V,T,C]
 
     @torch.no_grad()
     def evaluate(with_base=False):
+        """Decode LPIPS on the eval objects (mean, per camera step): the model, optionally copy-z0, z* and z_gt."""
         net.eval()
         res = {"model": []}
         if with_base:
@@ -145,6 +155,7 @@ def main():
                 cand["oracle_zstar"] = c["zstar"][i].float().cuda().flatten(0, 1)
                 cand["ceiling_zgt"] = c["zgt"][i].float().cuda().flatten(0, 1)
             for k, z in cand.items():
+                # Decode in chunks of 12 latents (memory).
                 x = torch.cat([se2.to01(se2.decode(se2.spherify(z[q:q + 12]), None, 0.0)) for q in range(0, len(z), 12)])
                 res[k].append(lpips(x, gt).flatten().view(len(idx), V).cpu())
         net.train()
@@ -154,6 +165,7 @@ def main():
             out[k] = {"mean": m.mean().item(), "by_step": dict(zip([str(t) for t in c["tgt_views"]], m.mean(0).tolist()))}
         return out
 
+    # Resume from resume.pt, or compute the baselines and start at step 1.
     rpath = osp.join(args.out, "resume.pt")
     if args.resume and osp.exists(rpath):
         ck = torch.load(rpath, map_location="cpu", weights_only=False)
@@ -166,17 +178,21 @@ def main():
         hist, best, start = [{"step": 0, "unseen": base["model"]["mean"]}], (9.0, 0), 1
     t0 = time.time()
     for step in range(start, args.steps + 1):
+        # Sample a batch of train objects (with replacement); each uses all camera steps.
         idx = [tr[i] for i in np.random.randint(len(tr), size=args.batch)]
         with torch.autocast("cuda", dtype=torch.bfloat16):
             pr = forward(idx)
+        # Latent loss on the sphere against the target latents (z* or z_gt).
         ps = se2.spherify(pr.float().flatten(0, 1))
         y = tgt[torch.tensor(idx)].float().cuda().flatten(0, 1)
         loss = latent_move_loss(ps, y)
+        # Optional image loss (LPIPS + L1) through the frozen decoder on 8 random samples (memory).
         if lp is not None:
             sub = np.random.choice(len(ps), 8, replace=False)
             xh = se2.decode(ps[sub], None, 0.0) * 0.5 + 0.5
             xg = torch.stack([image(idx[s // V], c["tgt_views"][s % V]) for s in sub]).cuda()
             loss = loss + args.img_weight * (lp(xh * 2 - 1, xg * 2 - 1).mean() + (xh - xg).abs().mean())
+        # Step with gradient clipping at 1.0.
         opt.zero_grad(set_to_none=True)
         loss.backward()
         torch.nn.utils.clip_grad_norm_(net.parameters(), 1.0)
@@ -184,6 +200,7 @@ def main():
         sched.step()
         if step % 500 == 0:
             print(f"step {step} loss {loss.item():.4f} {time.time() - t0:.0f}s", flush=True)
+        # Validate on unseen objects; save the last and best models, the history and the resume state.
         if step % args.val_every == 0 or step == args.steps:
             e = evaluate()
             hist.append({"step": step, "unseen": e["model"]["mean"], "by_step": e["model"]["by_step"]})
@@ -196,6 +213,7 @@ def main():
             if args.resume:
                 torch.save({"net": net.state_dict(), "opt": opt.state_dict(), "sched": sched.state_dict(), "step": step,
                             "base": base, "hist": hist, "best": list(best)}, rpath + ".tmp")
+                # why: write to .tmp then rename, so a job killed mid-save never leaves a broken resume.pt.
                 os.replace(rpath + ".tmp", rpath)
     print("BEST", best, "baselines", {k: round(v["mean"], 4) for k, v in base.items()})
     print("R2_DELTA_SCALE_DONE")

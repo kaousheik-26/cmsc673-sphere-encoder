@@ -54,6 +54,7 @@ def heldout_text(cond, split, n):
 
 
 def main(argv=None):
+    """Compute (or read from cache) CLIPScore and R@1 of each caption row and print them."""
     p = argparse.ArgumentParser(description="CLIPScore + R@1 of caption-conditioned scoreboard rows.")
     p.add_argument("rows", nargs="*", help="row folders relative to --genlab (default: every caption row)")
     p.add_argument("--genlab", default=GENLAB)

@@ -139,6 +139,7 @@ def build_parser():
 
 
 def main():
+    """Score one object: for every (source, target) view pair, predict the target view several ways and compare with the truth."""
     args = build_parser().parse_args()
     se2 = SE2("large-fdlite-256", decoder_ckpt=args.decoder_ckpt)
     # architecture and size from the checkpoint's own training config (CLI sizes only as a fallback)
@@ -161,8 +162,11 @@ def main():
                        it["K"][None, 1:].cuda(), it["w2c"][None, 1:].cuda())[0].float()
             z = se2.spherify(pred)
             gt = x[1:2]
+            # reference rows: copy the source view (lower bound) and SE2 re-draw of the true view (upper bound)
             variants = {"copy_src": se2.to01(se2.decode(se2.spherify(tok[:1]), None, 0.0)),
                         "ceiling": se2.to01(se2.decode(se2.spherify(tok[1:2]), None, 0.0))}
+            # our prediction decoded at several SE2 angles a (a > 0 pulls the latent toward SE2's image prior);
+            # loop variants re-encode and decode again
             for a in (0, 10, 20, 30):
                 xa = se2.to01(se2.decode(se2.rotate(z, e, a) if a else z, None, a))
                 variants[f"a{a}"] = xa
@@ -183,6 +187,7 @@ def main():
                     Kt = it["K"][1:2].cuda()
 
                     def rel_to(W_ref, W_tgt):
+                        """Camera W_tgt expressed relative to camera W_ref, with the adapter's own normalisation (4x4 tensor on GPU)."""
                         return torch.tensor(relative_w2c(W_ref, W_tgt, Wr, cam_norm), dtype=torch.float32, device="cuda")
 
                     I4 = torch.eye(4, device="cuda")
@@ -205,6 +210,7 @@ def main():
                 imgs.setdefault(name, []).append(img[0])
             imgs.setdefault("src", []).append(x[0])
             imgs.setdefault("gt", []).append(gt[0])
+    # mean scores per variant; the best variant (lowest LPIPS) is shown in the image grid
     summ = summarise(res)
     best = best_variant(summ)
     n_per = {k: len(v["lpips"]) for k, v in res.items()}

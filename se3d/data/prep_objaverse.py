@@ -100,6 +100,7 @@ def licenses():
     lic = {}
 
     def one(sh):
+        """License of every uid in metadata shard `sh` -> {uid: license}; the shard file is cached in META."""
         p = osp.join(META, f"{sh}.json.gz")
         if not osp.exists(p):
             data = fetch(f"{HF}/{sh}.json.gz", headers={"Authorization": f"Bearer {tok}"})
@@ -118,11 +119,13 @@ def licenses():
 
 def camera(js, size=256):
     """G-Objaverse camera json -> (w2c 4x4 OpenCV, K 3x3) for a size x size image."""
+    # The camera axes in world are the rows of the w2c rotation; t = -R c
     R = np.stack([js["x"], js["y"], js["z"]], 0).astype(np.float64)
     c = np.array(js["origin"], dtype=np.float64)
     w2c = np.eye(4)
     w2c[:3, :3] = R
     w2c[:3, 3] = -R @ c
+    # Focal length in pixels from the field of view; principal point at the image centre
     fx = 0.5 * size / np.tan(js["x_fov"] / 2)
     fy = 0.5 * size / np.tan(js["y_fov"] / 2)
     K = np.array([[fx, 0, size / 2], [0, fy, size / 2], [0, 0, 1.0]])
@@ -146,6 +149,7 @@ def _one_view(gidx, v, od, size):
             "scale": js.get("scale"), "offset": js.get("offset"), "bbox": js.get("bbox")}
 
 
+# One shared thread pool for view downloads of all objects (the work is network-bound, not CPU-bound)
 VIEW_POOL = cf.ThreadPoolExecutor(96)
 
 
@@ -160,6 +164,7 @@ def download_object(gidx, out, size=256, views=range(40), need=20, min_free_gb=0
         return "skip"
     if shutil.disk_usage(out).free < min_free_gb * 2**30:
         return "nospace"
+    # Fetch all views in parallel; keep only the views that arrived
     os.makedirs(od, exist_ok=True)
     res = list(VIEW_POOL.map(lambda v: _one_view(gidx, v, od, size), views))
     frames = [f for f in res if isinstance(f, dict)]
@@ -186,6 +191,7 @@ def parse_views(spec):
 
 
 def main():
+    """Run one step: `licenses` (build the CC-BY order) or `download` (fetch objects [start, end) of that order)."""
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("step", choices=["licenses", "download"])
     p.add_argument("--start", type=int, default=0)
@@ -198,6 +204,7 @@ def main():
     if args.step == "licenses":
         licenses()
         return
+    # Download step: objects [start, end) of the fixed order, several objects at a time; print counts every 200
     views, need = parse_views(args.views)
     order = json.load(open(osp.join(META, "objaverse_ccby_order.json")))["order"][args.start:args.end]
     os.makedirs(args.out, exist_ok=True)

@@ -75,6 +75,7 @@ def build_parser():
 
 
 def main():
+    """Convert this shard's share of the first --n scenes to 256x256 frames + cams.json (resumable)."""
     args = build_parser().parse_args()
     order = scene_order(args.out)[:args.n]
     for k, s in enumerate(order):
@@ -85,6 +86,7 @@ def main():
             print(f"[{k}] STOP: less than 50 GB free on {args.out}", flush=True)
             break
         try:
+            # Use the local copy if it exists; else download the zip into a temporary folder that is removed after
             if osp.exists(osp.join(DL3DV_ROOT, s, "transforms.json")):
                 write_scene(osp.join(DL3DV_ROOT, s), dst, args.stride)
             else:

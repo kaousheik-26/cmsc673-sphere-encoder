@@ -19,6 +19,7 @@ class MoGeDepth:
     """MoGe-2 monocular depth. Call with img01 [3,H,W] in [0,1] -> (depth [H,W], valid [H,W] bool)."""
 
     def __init__(self, name="Ruicheng/moge-2-vitl-normal", device="cuda"):
+        """Load the MoGe-2 weights `name` (downloaded on first use) onto `device` in eval mode."""
         from moge.model.v2 import MoGeModel
 
         self.model = MoGeModel.from_pretrained(name).to(device).eval()
@@ -26,6 +27,10 @@ class MoGeDepth:
 
     @torch.no_grad()
     def __call__(self, img01, fov_x_deg=None):
+        """img01 [3,H,W] in [0,1] -> (depth [H,W] with 0 where invalid, valid [H,W] bool).
+
+        fov_x_deg: known horizontal FOV in degrees; None lets MoGe estimate it.
+        """
         out = self.model.infer(img01.to(self.device).float(), fov_x=fov_x_deg)
         d = out["depth"]
         m = out["mask"].bool() & torch.isfinite(d) & (d > 0)
@@ -46,6 +51,7 @@ def align_scale_shift(pred, ref, mask, robust_iters=2):
     a, b = pred[m].double(), ref[m].double()
     if a.numel() < 10:
         return 1.0, 0.0
+    # Fit on the kept pixels, then keep the 90 % with the smallest residual; the last fit is returned
     keep = torch.ones_like(a, dtype=torch.bool)
     for _ in range(robust_iters + 1):
         A = torch.stack([a[keep], torch.ones_like(a[keep])], 1)
@@ -73,12 +79,14 @@ def harmonic_fill(values, known, region, iters=300):
     kn = known.cpu().numpy()
     if not kn.any():
         return values
+    # Init: every pixel takes the value of its nearest known pixel (distance transform with pixel labels)
     _, lab = cv2.distanceTransformWithLabels((~kn).astype(np.uint8), cv2.DIST_L2, 5, labelType=cv2.DIST_LABEL_PIXEL)
     ys, xs = np.nonzero(kn)
     lut = np.zeros(lab.max() + 1, dtype=np.int64)
     lut[lab[ys, xs]] = ys * kn.shape[1] + xs
     init = values.flatten()[torch.tensor(lut[lab].reshape(-1), device=values.device)].view_as(values)
     v = torch.where(known, values, init)
+    # Jacobi iterations: each unknown pixel of the region becomes the mean of its 4 neighbours; others stay fixed
     upd = (region & ~known)[None, None].float()
     ker = torch.tensor([[0, .25, 0], [.25, 0, .25], [0, .25, 0]], device=values.device)[None, None]
     x = v[None, None]
@@ -94,6 +102,7 @@ def fuse_depth(d_mono, d_ref, known, region, iters=300):
     the reference depth along the known pixels (Invisible-Stitch-style seams)."""
     s, t = align_scale_shift(d_mono, d_ref, known & (d_mono > 0))
     d = s * d_mono + t
+    # Residual offset is exact on known pixels and spread smoothly into the region, so the seam has no step
     off = torch.where(known, d_ref - d, torch.zeros_like(d))
     off = harmonic_fill(off, known, region, iters)
     return d + off

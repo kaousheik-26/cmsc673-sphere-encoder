@@ -32,6 +32,7 @@ import torch.nn.functional as F
 def ndc_projection(K, w2c, width, height):
     """4x4 projective matrices in normalised image coordinates. K, w2c: [..., 3,3] / [..., 4,4]."""
     Kn = K.clone()
+    # Pixels -> NDC [-1, 1]: scale the rows by 2 / size, then shift the principal point by -1.
     Kn[..., 0, :] = Kn[..., 0, :] * (2.0 / width)
     Kn[..., 1, :] = Kn[..., 1, :] * (2.0 / height)
     Kn[..., 0, 2] -= 1.0
@@ -46,14 +47,17 @@ def plucker_patches(K, w2c, H, W, patch):
     """Plucker rays (d, o x d) sampled per pixel, patchified -> [B, (H/p)(W/p), 6 p p]."""
     B = K.shape[0]
     dev = K.device
+    # World-space ray direction d of every pixel centre, and the camera centre o.
     ys, xs = torch.meshgrid(torch.arange(H, device=dev) + 0.5, torch.arange(W, device=dev) + 0.5, indexing="ij")
     pix = torch.stack([xs, ys, torch.ones_like(xs)], -1).view(1, -1, 3).expand(B, -1, -1)
     d_cam = pix @ torch.linalg.inv(K).transpose(1, 2)
     R, t = w2c[:, :3, :3], w2c[:, :3, 3]
     d = F.normalize(d_cam @ R, dim=-1)  # R^T d_cam (row form)
     o = -(R.transpose(1, 2) @ t[..., None])[..., 0]
+    # Moment m = o x d; (d, m) gives the ray, no matter which point on it is used.
     m = torch.cross(o[:, None].expand_as(d), d, dim=-1)
     ray = torch.cat([d, m], -1).view(B, H, W, 6)
+    # Patchify: each p x p patch becomes one 6 p p vector (same 16x16 grid as the SE2 tokens).
     g = H // patch
     ray = ray.view(B, g, patch, g, patch, 6).permute(0, 1, 3, 5, 2, 4).reshape(B, g * g, 6 * patch * patch)
     return ray
@@ -62,6 +66,7 @@ def plucker_patches(K, w2c, H, W, patch):
 def rope_2d(dim, g, device):
     """cos/sin tables [g*g, dim] for 2D RoPE (dim/2 for x, dim/2 for y)."""
     half = dim // 2
+    # base 100, not the usual 10000; note the token grid is small (positions 0 .. g-1, g = 16)
     freqs = 1.0 / (100.0 ** (torch.arange(0, half, 2, device=device).float() / half))
     pos = torch.arange(g, device=device).float()
     fx = torch.outer(pos, freqs)  # [g, half/2]
@@ -83,6 +88,7 @@ class PRoPEAttention(nn.Module):
     """Multi-head attention with PRoPE on half of each head's channels and 2D RoPE on the other half."""
 
     def __init__(self, width, heads):
+        """qkv and output projections, plus per-head LayerNorm on q and k."""
         super().__init__()
         assert width % heads == 0
         self.h, self.dh = heads, width // heads
@@ -96,14 +102,18 @@ class PRoPEAttention(nn.Module):
         """x [B,N,W]; P / Pinv [B,N,4,4] per token; cos/sin [N, dh/2]."""
         B, N, _ = x.shape
         q, k, v = self.qkv(x).view(B, N, 3, self.h, self.dh).permute(2, 0, 3, 1, 4)  # [B,h,N,dh]
+        # QK-norm per head keeps the attention logits in a stable range.
         q, k = self.qn(q), self.kn(k)
         c = self.dh // 2  # camera half / rope half
         nb = c // 4
 
         def cam(t, M):  # t [B,h,N,c] in 4-d blocks, M [B,N,4,4]
+            """Multiply each 4-d block of t by the 4x4 matrix of its token: [B,h,N,c] -> [B,h,N,c]."""
             tb = t.reshape(B, self.h, N, nb, 4)
             return torch.einsum("bnij,bhnkj->bhnki", M, tb).reshape(B, self.h, N, c)
 
+        # Camera half: q <- P_i^T q, k <- P_j^-1 k, v <- P_j^-1 v, so q.k depends only on P_i P_j^-1
+        # (the relative camera). The other half gets 2D RoPE (v keeps it unchanged).
         PT = P.transpose(-1, -2)
         qc, qr = q[..., :c], q[..., c:]
         kc, kr = k[..., :c], k[..., c:]
@@ -112,6 +122,7 @@ class PRoPEAttention(nn.Module):
         k = torch.cat([cam(kc, Pinv), apply_rope(kr, cos, sin)], -1)
         v = torch.cat([cam(vc, Pinv), vr], -1)
         o = F.scaled_dot_product_attention(q, k, v)
+        # Bring the camera half of the output back to the query's frame (o <- P_i o).
         o = torch.cat([cam(o[..., :c], P), o[..., c:]], -1)
         return self.proj(o.transpose(1, 2).reshape(B, N, -1))
 
@@ -120,12 +131,14 @@ class Block(nn.Module):
     """Pre-norm transformer block: PRoPE attention + MLP."""
 
     def __init__(self, width, heads, mlp_ratio=4.0):
+        """Two LayerNorms, one PRoPE attention and an MLP with hidden size mlp_ratio * width."""
         super().__init__()
         self.n1, self.n2 = nn.LayerNorm(width), nn.LayerNorm(width)
         self.attn = PRoPEAttention(width, heads)
         self.mlp = nn.Sequential(nn.Linear(width, int(width * mlp_ratio)), nn.GELU(), nn.Linear(int(width * mlp_ratio), width))
 
     def forward(self, x, P, Pinv, cos, sin):
+        """x [B,N,W] -> x + attention, then + MLP (P, Pinv, cos, sin as in PRoPEAttention.forward)."""
         x = x + self.attn(self.n1(x), P, Pinv, cos, sin)
         return x + self.mlp(self.n2(x))
 
@@ -134,6 +147,7 @@ class LatentMoveNet(nn.Module):
     """Transformer over source + target view tokens; outputs target tokens as copy-of-source + residual."""
 
     def __init__(self, token_dim=384, width=512, depth=8, heads=8, grid=16, image_size=256, use_prope=True):
+        """Input layers, view embeddings, PRoPE blocks and a zero-init head (starts as "copy the source")."""
         super().__init__()
         self.grid, self.patch, self.img = grid, image_size // grid, image_size
         self.use_prope = use_prope
@@ -156,12 +170,16 @@ class LatentMoveNet(nn.Module):
         -> predicted target tokens [B,T,256,D]."""
         B, S, N, D = src_tokens.shape
         T = tgt_K.shape[1]
+        # Plucker rays of all source and target views, one vector per token.
         Kall = torch.cat([src_K, tgt_K], 1).flatten(0, 1)
         Wall = torch.cat([src_w2c, tgt_w2c], 1).flatten(0, 1)
         rays = plucker_patches(Kall, Wall, self.img, self.img, self.patch).view(B, S + T, N, -1)
+        # Source tokens = DINO token + ray; target tokens = learned embedding + ray (no content yet).
         xs = self.src_in(src_tokens) + self.ray_in(rays[:, :S]) + self.view_emb[0]
         xt = self.tgt_emb.expand(B, T * N, -1).view(B, T, N, -1) + self.ray_in(rays[:, S:]) + self.view_emb[1]
         x = torch.cat([xs, xt], 1).flatten(1, 2)  # [B,(S+T)N,W]
+        # Per-token camera matrices for PRoPE (identity = attention without cameras, an ablation),
+        # and 2D RoPE tables repeated for every view.
         if self.use_prope:
             P = ndc_projection(Kall, Wall, self.img, self.img).view(B, S + T, 4, 4)
         else:
@@ -173,6 +191,7 @@ class LatentMoveNet(nn.Module):
         cos, sin = cos.repeat(S + T, 1), sin.repeat(S + T, 1)
         for blk in self.blocks:
             x = blk(x, P, Pinv, cos, sin)
+        # Keep the target tokens only; add the residual to the tokens of the first source view.
         out = self.head(self.norm(x)).view(B, S + T, N, D)[:, S:]
         base = src_tokens[:, :1].expand(B, T, N, D)
         return base + out
@@ -182,6 +201,7 @@ class MixerBlock(nn.Module):
     """MLP-Mixer block: optional token-mixing MLP across the grid + channel MLP."""
 
     def __init__(self, width, n_tokens, token_mixing=True, mlp_ratio=4.0):
+        """Token-mixing MLP (n_tokens -> 2 n_tokens -> n_tokens) if token_mixing, and a channel MLP."""
         super().__init__()
         self.token_mixing = token_mixing
         if token_mixing:
@@ -191,6 +211,7 @@ class MixerBlock(nn.Module):
         self.ch = nn.Sequential(nn.Linear(width, int(width * mlp_ratio)), nn.GELU(), nn.Linear(int(width * mlp_ratio), width))
 
     def forward(self, x):  # [B,N,W]
+        """Mix across tokens (optional), then across channels; both are residual. Shape stays [B,N,W]."""
         if self.token_mixing:
             x = x + self.tok(self.n1(x).transpose(1, 2)).transpose(1, 2)
         return x + self.ch(self.n2(x))
@@ -204,6 +225,7 @@ class LatentMoveMLP(nn.Module):
     kind='mixer': MLP-Mixer blocks (token-mixing MLP across the 16x16 grid + channel MLP)."""
 
     def __init__(self, token_dim=384, width=384, depth=4, grid=16, image_size=256, kind="mixer"):
+        """Input layers, position embedding, Mixer blocks and a zero-init head (starts as "copy the source")."""
         super().__init__()
         self.grid, self.patch, self.img = grid, image_size // grid, image_size
         n = grid * grid
@@ -219,11 +241,14 @@ class LatentMoveMLP(nn.Module):
         nn.init.zeros_(self.head.bias)
 
     def forward(self, src_tokens, src_K, src_w2c, tgt_K, tgt_w2c):
+        """Same inputs / output as LatentMoveNet.forward; only the first source view is used, each target on its own."""
         B, S, N, D = src_tokens.shape
         T = tgt_K.shape[1]
+        # Rays of the first source view and of every target view, per patch.
         rs = plucker_patches(src_K[:, 0], src_w2c[:, 0], self.img, self.img, self.patch).view(B, 1, N, -1)
         rt = plucker_patches(tgt_K.flatten(0, 1), tgt_w2c.flatten(0, 1), self.img, self.img, self.patch).view(B, T, N, -1)
         x = self.src_in(src_tokens[:, :1]) + self.ray_src(rs) + self.ray_tgt(rt) + self.pos[:, None]  # [B,T,N,W]
+        # why: fold the target views into the batch, so each one is processed on its own.
         x = x.flatten(0, 1)
         for blk in self.blocks:
             x = blk(x)

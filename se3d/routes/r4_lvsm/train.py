@@ -133,6 +133,7 @@ def target_latents(scenes, b, key):
 
 
 def main():
+    """Train the scene model end to end: load DL3DV scenes, build the model (and optionally the SE2 decoder), train, validate, save."""
     args = build_parser().parse_args()
     # multi-GPU: run under torchrun; every GPU samples its own views (own seed), gradients are averaged (DDP);
     # GPU 0 alone validates, prints and saves
@@ -200,6 +201,7 @@ def main():
              for k, sd in (("train", 123), ("heldout", 321))}
 
     def zt(b, key):  # target latents [B*Vt, T, C] for frames[:, 2:]
+        """Searched target latents [B*Vt, T, C] of the target frames of batch b (only with --tok_target search)."""
         return target_latents(scenes, b, key).cuda().float()
 
     lvsm = None  # untouched LVSM for the step-0 baseline (net may start from --init)
@@ -273,18 +275,23 @@ def main():
         b["frames"] = torch.cat([b["frames"][:, :2], b["frames"][:, sel]], 1)
         gt = x[:, sel].flatten(0, 1)
         with torch.autocast("cuda", dtype=torch.bfloat16):
+            # 1) predict the SE2 latent of every selected target view from the 2 inputs (image + rays) and the target rays
             pred = model(x[:, :2], r[:, :2], r[:, sel], checkpoint=True)
         z = se2.spherify(pred.float().flatten(0, 1))
         with torch.no_grad():
+            # 2) latent loss: compare with the SE2 encoder latent of the true target view
             y = se2.encode(gt * 2 - 1) if args.tok_target == "enc" else zt(b, "z_search")
         l_tok = token_loss(z, y)
         loss = args.tok_weight * l_tok
         l_img = torch.zeros(())
+        # 3) image loss: decode the predicted latent with SE2 and compare pixels (LPIPS + L1).
+        # why: the final output is the decoded image, so the loss must also look at pixels
         if args.img_weight > 0:
             a = torch.rand(len(z), device="cuda") * args.a_max  # decode angle (a_max 0: plain decode)
             xh = se2.decode(se2.rotate(z, se2.sample_noise(len(z)), a), None, a) * 0.5 + 0.5
             l_img = image_loss(lp, xh, gt)
             loss = loss + args.img_weight * l_img
+        # 4) one optimiser step (with --train_decoder this also updates the SE2 decoder)
         opt.zero_grad(set_to_none=True)
         loss.backward()
         torch.nn.utils.clip_grad_norm_(list(net.parameters()) + (list(dec.parameters()) if args.train_decoder else []), 1.0)

@@ -67,21 +67,29 @@ def search_rotation(score):
 
 
 def main():
+    """Search the best orientation of every GSO30 mesh and write alignment.json."""
     argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter).parse_args()
     import os
 
+    # Renderer, intrinsics and the 16 sd16 cameras of the SyncDreamer protocol
     rend = Renderer()
     K = syncdreamer_K(256)
     cams = protocol_cams("sd16")
     objs = sorted(os.listdir(SD_RENDERS))
+    # Ground-truth masks: alpha > 127 of SyncDreamer's own renders, [16, 256, 256] bool on the GPU per object
     gt = {o: torch.tensor(np.stack([np.array(Image.open(f"{SD_RENDERS}/{o}/{i:03d}.png"))[..., 3] > 127
                                     for i in range(16)]), device="cuda") for o in objs}
     res = {}
     for obj in objs:
+        # Load the raw mesh (no axis change, no normalisation); keep the original vertices to rotate from
         base = TexturedMesh(f"{SD_MESHES}/{obj}/meshes/model.obj", axis=np.eye(3), normalize=None)
         v0 = base.v.clone()
 
         def score(R, views=(0, 4, 8, 12)):
+            """Mask IoU of the mesh rotated by R against the GT masks -> (mean IoU, per-view IoU list).
+
+            Only 4 views by default to keep the search fast; the final score uses all 16.
+            """
             # rotate, then re-normalise to a unit max bbox side centred at the origin
             v = v0 @ torch.tensor(R, dtype=torch.float32, device="cuda").T
             lo, hi = v.min(0).values, v.max(0).values
@@ -93,6 +101,7 @@ def main():
                 ious.append(((a & b).sum() / (a | b).sum().clamp_min(1)).item())
             return float(np.mean(ious)), ious
 
+        # Search on 4 views, then score the winner on all 16 views
         R0, y0 = search_rotation(score)
         s, ious = score(yaw(y0) @ R0, views=range(16))
         Rf = yaw(y0) @ R0

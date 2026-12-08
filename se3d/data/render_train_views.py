@@ -42,6 +42,7 @@ def object_cams(obj, views, seed):
     Even draws go to the SyncDreamer framing (r=1.5), odd draws to the SV3D framing (r=2.0).
     Returns (cams_sd, cams_sv), each a list of (azimuth_deg, elevation_deg, w2c 4x4).
     """
+    # why: crc32 of the name (not Python hash) so the cameras are the same in every process and run
     rng = np.random.default_rng(seed * 100003 + zlib.crc32(obj.encode()) % 100003)
     cams_sd, cams_sv = [], []
     for k in range(views):
@@ -54,6 +55,7 @@ def object_cams(obj, views, seed):
 
 
 def main():
+    """Render the training views of this shard's GSO training objects (skips objects that are already done)."""
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--views", type=int, default=24)
     p.add_argument("--out", default=f"{DATA}/gso_train_renders")
@@ -68,6 +70,7 @@ def main():
     n_ok = 0
     for oi, obj in enumerate(objs):
         od = osp.join(args.out, obj)
+        # The top-level cameras.json is written last, so its presence means the object is complete
         if osp.exists(osp.join(od, "cameras.json")):
             n_ok += 1
             continue

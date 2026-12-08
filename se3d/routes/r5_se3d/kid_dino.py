@@ -27,6 +27,7 @@ def kid_x1000(f_gen, f_ref):
 
 
 def main(argv=None):
+    """Compute (or read from cache) the KID of every scoreboard method against the real held-out objects and print a ranking."""
     p = argparse.ArgumentParser(description="DINO-feature KID of every scoreboard method vs the real held-out objects.")
     p.add_argument("--genlab", default=GENLAB, help="scoreboard root: <genlab>/<run>/<method>/samples.pt")
     p.add_argument("--split", default="/fs/nexus-scratch/vinayakg/se3d/data/r5_split_250.json")

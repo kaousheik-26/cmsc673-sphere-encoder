@@ -103,6 +103,7 @@ def save_rows(path, rows, quality=88):
 
 
 def main(argv=None):
+    """Run the 3DGS consistency test on one source (real, reconstructed or generated views) and save per-object scores."""
     p = argparse.ArgumentParser(description="3DGS consistency test of 12-view object sets (see the module docstring).")
     p.add_argument("--source", required=True, choices=["gt", "gt_canon", "recon", "gen_best", "gen_random"])
     p.add_argument("--out", required=True)
@@ -141,6 +142,7 @@ def main(argv=None):
         assert ck["views"] == VIEWS
         dec = lambda zv: torch.cat([se2.to01(se2.decode(c, None, 0.0)) for c in zv.split(12)]).clamp(0, 1)
 
+    # for every object: get its 12 views and cameras, fit 3DGS on 8 and on 12 views, score, save a strip (+ video)
     recs, t0 = [], time.time()
     for k, (name, src, cfg) in enumerate(items):
         torch.manual_seed(0)

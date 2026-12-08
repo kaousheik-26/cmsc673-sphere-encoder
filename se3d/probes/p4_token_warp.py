@@ -43,17 +43,20 @@ def token_source_index(v, j, rel_tol=0.03):
     source depth there agrees within rel_tol (relative).
     Returns [G*G] long: source token index, -1 (background) or -2 (disoccluded).
     """
+    # Pixel centre of every token; tokens on the object are those whose centre has alpha and depth
     c = torch.arange(G, device="cuda") * P + P // 2
     yy, xx = torch.meshgrid(c, c, indexing="ij")
     yy, xx = yy.flatten(), xx.flatten()
     on = (v["alpha"][j][yy, xx] > 0.5) & (v["depth"][j][yy, xx] > 0)
     idx = torch.full((G * G,), -1, dtype=torch.long, device="cuda")
+    # Depth image with only the token-centre pixels set, so unproject_depth returns one point per object token
     dimg = torch.zeros_like(v["depth"][j])
     dimg[yy[on], xx[on]] = v["depth"][j][yy[on], xx[on]]
     pw, valid = unproject_depth(dimg, v["K"], v["w2c"][j])
     uv, z = project_points(pw, v["K"], v["w2c"][0])
     pix = torch.nonzero(valid.flatten()).flatten()
     tok_of = {int(p): t for t, p in enumerate((yy * 256 + xx).tolist())}
+    # Visibility test: the point is seen in the source if the source depth there matches its projected depth
     for k, pid in enumerate(pix.tolist()):
         t = tok_of[pid]
         u, vv = uv[k]
@@ -68,6 +71,7 @@ def token_source_index(v, j, rel_tol=0.03):
 
 
 def main():
+    """Score token-level warping against pixel warping, the source and the ceiling; write metrics.json and a grid."""
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--model", default="large-fdlite-256")
     p.add_argument("--objects", nargs="*", default=DEV_GSO)
@@ -81,9 +85,11 @@ def main():
         v = load_views(osp.join(DATA, "dev_orbit", obj))
         azs = [fr["azimuth"] for fr in v["frames"]]
         x = v["rgb"].permute(0, 3, 1, 2)
+        # One noise sample per object (seeded), shared by every target and every a
         e = se2.sample_noise(1, torch.Generator(device="cuda").manual_seed(args.seed * 1000 + oi))
         with torch.no_grad():
             z = se2.encode(x * 2 - 1)  # [V,256,384] on the global sphere
+        # Background token = mean of the source tokens whose centre is off the object
         c = torch.arange(G, device="cuda") * P + P // 2
         yy, xx = torch.meshgrid(c, c, indexing="ij")
         src_bg = v["alpha"][0][yy.flatten(), xx.flatten()] < 0.5
@@ -92,6 +98,7 @@ def main():
             j = azs.index(float(az))
             gt = x[j:j + 1]
             idx = token_source_index(v, j)
+            # Build the warped latent: source token / background token / noise token (disoccluded), then re-spherify
             zw = torch.where((idx >= 0)[:, None], z[0][idx.clamp_min(0)], bg_tok[None])
             zw = torch.where((idx == -2)[:, None], e[0], zw)
             zw = se2.spherify(zw[None])
@@ -99,11 +106,13 @@ def main():
                  "frac_fg": float((idx != -1).float().mean())}
             outs = []
             with torch.no_grad():
+                # Decode the warped latent at three rotation angles a
                 for a in [0, 30, 60]:
                     xa = se2.to01(se2.decode(se2.rotate(zw, e, a), None, a))
                     r[f"lpips_tokwarp_a{a}"] = lpips(xa, gt).item()
                     r[f"psnr_tokwarp_a{a}"] = psnr(xa, gt).item()
                     outs.append(xa)
+                # Baselines: decoded source, pixel warp -> E -> D, and the ceiling D(E(GT target))
                 src_dec = se2.to01(se2.decode(z[0:1], None, 0.0))
                 xw, _, _ = warped_inputs(v, j)
                 pix = se2.to01(se2.decode(se2.encode(xw.permute(2, 0, 1)[None] * 2 - 1), None, 0.0))
@@ -116,6 +125,7 @@ def main():
                 grids.append(torch.cat([x[0:1], gt, src_dec, pix] + outs + [ceil]))
         print(obj, [(r["az"], round(r["lpips_tokwarp_a0"], 3), round(r["lpips_pixwarp_a0"], 3), round(r["lpips_ceiling"], 3))
                     for r in rows if r["obj"] == obj], flush=True)
+    # Save the grid, average every metric per target azimuth, write metrics.json and print a table
     save_image(torch.cat(grids), osp.join(args.out, "token_warp_grid.png"), nrow=8)
     agg = {}
     for az in TARGETS:

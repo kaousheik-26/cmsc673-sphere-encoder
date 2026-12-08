@@ -43,12 +43,14 @@ def move_structure(dl, D, T, C):
     n = dl.shape[0]
     res = {}
     for k, d in enumerate(D):
+        # Coherence: |mean of the unit moves| (1 = same direction for all, ~1/sqrt(n) = random).
         u = unit(dl[:, k])
         g = unit(dl[:, k].view(n, T, C).mean(1))
         G = u @ u.T
         off = G[~torch.eye(n, dtype=torch.bool, device=G.device)]
         res[d] = {"coherence": u.mean(0).norm().item(), "pair_cos": off.mean().item(),
                   "coherence_tokenmean": g.mean(0).norm().item()}
+    # +d vs -d of the same object, then composition (small step vs larger step, same side).
     for a_, b_ in ((15, -15), (45, -45), (90, -90)):
         res[f"cos({a_},{b_})"] = F.cosine_similarity(dl[:, D.index(a_)], dl[:, D.index(b_)], dim=-1).mean().item()
     for a_, b_ in ((15, 45), (45, 90), (-15, -45), (-45, -90)):
@@ -56,6 +58,7 @@ def move_structure(dl, D, T, C):
         res[f"size({b_})/size({a_})"] = (dl[:, D.index(b_)].norm(dim=-1) / dl[:, D.index(a_)].norm(dim=-1)).mean().item()
     M = dl.flatten(0, 1)
     M = M - M.mean(0)
+    # Low rank: eigenvalues of the small (rows x rows) Gram matrix instead of an SVD of the wide M.
     ev = torch.linalg.eigvalsh(M @ M.T).flip(0).clamp_min(0)
     ev = (ev.cumsum(0) / ev.sum()).cpu().numpy()
     res["pca_explained"] = {k: float(ev[k - 1]) for k in (1, 10, 100, 1000) if k <= len(ev)}
@@ -76,10 +79,12 @@ def build_parser():
 
 
 def main():
+    """Run the pattern analysis on the large search run and write scale_pattern.json."""
     args = build_parser().parse_args()
     os.makedirs(args.out, exist_ok=True)
     c = load_parts(args.parts)
     O, steps = len(c["objs"]), c["tgt_views"]
+    # G-Objaverse view index -> azimuth step from view 0 (deg).
     deg = {1: 15, 3: 45, 6: 90, 23: -15, 21: -45, 18: -90}
     D = [deg.get(v, v) for v in steps]
     print(f"{O} objects, camera steps {D}", flush=True)
@@ -88,6 +93,7 @@ def main():
     out = {"objects": O, "steps_deg": D}
     # size of the move (all objects, chunked)
     A_s, A_g = [], []
+    # why: 500 objects per chunk keeps the GPU memory small.
     for i in range(0, O, 500):
         z0 = c["z0"][i:i + 500].float().cuda().flatten(1)
         zs = c["zstar"][i:i + 500].float().cuda().flatten(2)
@@ -110,16 +116,20 @@ def main():
         del dl
     # learnable on unseen objects with linear tools fitted on all training objects
     tr = torch.arange(O - args.n_test)
+    # Unseen = the last n_test objects; score the first n_eval of them.
     ev_o = torch.arange(O - args.n_test, O - args.n_test + args.n_eval)
     Z0 = c["z0"].float().flatten(1)  # CPU
     mu0 = Z0[tr].mean(0)
+    # PCA basis of z0 from 4000 random train objects (an SVD on all of them is too large).
     sub = tr[torch.randperm(len(tr), generator=torch.Generator().manual_seed(1))[:4000]]
     _, _, Vh = torch.linalg.svd((Z0[sub] - mu0).cuda(), full_matrices=False)
     P = Vh[:args.pca_k].T  # [D,k]
+    # X(idx): ridge input = PCA coordinates of z0 plus a constant 1 (bias).
     X = lambda idx: torch.cat([(Z0[idx].cuda() - mu0.cuda()) @ P, torch.ones(len(idx), 1, device="cuda")], 1)
     frames = {}
 
     def image(o, k):
+        """True view k of object o as a [3,H,W] tensor on white; camera json files are cached per object."""
         d = c["objs"][o]
         if d not in frames:
             frames[d] = json.load(open(osp.join(d, "cameras.json")))["frames"]
@@ -127,12 +137,14 @@ def main():
 
     @torch.no_grad()
     def dec_lp(z, gt):
+        """Decode flat latents z [N,T*C] (spherified, a = 0) in chunks of 12 -> mean LPIPS vs images gt."""
         return torch.cat([lpips(se2.to01(se2.decode(se2.spherify(z[q:q + 12].view(-1, T, C)), None, 0.0)), gt[q:q + 12]).flatten()
                           for q in range(0, len(z), 12)]).mean().item()
 
     learn = {}
     Xte = X(ev_o)
     for k, d in enumerate(D):
+        # Baselines on unseen objects: copy z0, the searched z*, the encoder's z_gt.
         gt = torch.stack([image(int(o), steps[k]) for o in ev_o]).cuda()
         z0e = Z0[ev_o].cuda()
         r = {"identity": dec_lp(z0e, gt), "oracle_zstar": dec_lp(c["zstar"][ev_o, k].float().cuda().flatten(1), gt),
@@ -150,12 +162,14 @@ def main():
                 XtY += Xi.T @ Yi
                 msum += Yi.sum(0)
             r[f"mean_move_{name}"] = dec_lp(z0e + msum / len(tr), gt)
+            # Solve the ridge from the accumulated normal equations for a few lambdas.
             for lam in (1e1, 1e3, 1e5):
                 Wr = torch.linalg.solve(XtX + lam * torch.eye(len(XtX), device="cuda"), XtY)
                 r[f"ridge_{name}_l{lam:g}"] = dec_lp(z0e + Xte @ Wr, gt)
         learn[d] = r
         print("learn", d, {a_: round(b_, 4) for a_, b_ in r.items()}, flush=True)
     out["learnable_unseen"] = learn
+    # Save all results.
     json.dump(out, open(osp.join(args.out, "scale_pattern.json"), "w"), indent=1)
     print("R2_SCALE_ANALYSIS_DONE")
 

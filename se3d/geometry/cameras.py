@@ -87,6 +87,7 @@ def plucker_rays(K, w2c, height, width, stride=1):
         torch.arange(0, width, stride, dtype=torch.float32) + stride / 2,
         indexing="ij",
     )
+    # Pixel -> ray direction in camera frame (K^-1), then rotate it to world and normalise
     pix = torch.stack([xs, ys, torch.ones_like(xs)], -1)
     d_cam = pix @ torch.linalg.inv(K).T
     R = w2c[:3, :3]
@@ -103,6 +104,7 @@ def unproject_depth(depth, K, w2c, mask=None):
     ys, xs = torch.meshgrid(torch.arange(H, device=dev), torch.arange(W, device=dev), indexing="ij")
     valid = depth > 0 if mask is None else (mask & (depth > 0))
     z = depth[valid]
+    # why: +0.5 = pixel centre, the same convention as plucker_rays and the renderers
     u, v = xs[valid].float() + 0.5, ys[valid].float() + 0.5
     K = torch.as_tensor(K, dtype=torch.float32, device=dev)
     x = (u - K[0, 2]) / K[0, 0] * z
@@ -133,6 +135,7 @@ def camera_scale(w2c_ref, all_w2cs=None, mode="all_views", bound=2.0):
                uses only what a one-photo user knows, identical across datasets."""
     if mode == "src_dist":
         return 1.0 / max(np.linalg.norm(np.linalg.inv(w2c_ref)[:3, 3]), 1e-6)
+    # all_views: express every camera relative to the reference, then scale so the farthest centre is at `bound`
     T0 = np.linalg.inv(w2c_ref)
     every = np.stack([w @ T0 for w in all_w2cs])
     centres = np.stack([-r[:3, :3].T @ r[:3, 3] for r in every])

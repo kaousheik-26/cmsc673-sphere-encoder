@@ -54,10 +54,12 @@ def ssim(pred, gt, mask=None):
     """SSIM (11x11 Gaussian window, sigma 1.5, zero padding), [B]; masked = mean of the SSIM map on the mask."""
     pred, gt = _b(pred).float(), _b(gt).float()
     w = _gauss(device=pred.device)
+    # Local means, variances and covariance with the Gaussian window (padding 5 keeps the size)
     mu1, mu2 = F.conv2d(pred, w, padding=5, groups=3), F.conv2d(gt, w, padding=5, groups=3)
     s11 = F.conv2d(pred * pred, w, padding=5, groups=3) - mu1.square()
     s22 = F.conv2d(gt * gt, w, padding=5, groups=3) - mu2.square()
     s12 = F.conv2d(pred * gt, w, padding=5, groups=3) - mu1 * mu2
+    # Standard SSIM constants (K1=0.01, K2=0.03) for data range 1
     c1, c2 = 0.01**2, 0.03**2
     m = ((2 * mu1 * mu2 + c1) * (2 * s12 + c2)) / ((mu1.square() + mu2.square() + c1) * (s11 + s22 + c2))
     if mask is None:

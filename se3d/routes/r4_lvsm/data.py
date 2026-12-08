@@ -181,6 +181,7 @@ class SceneViews(Dataset):
     """
 
     def __init__(self, scenes, n_tgt=6, min_gap=30, max_gap=60, holdout_every=8, split="train", length=10**9, seed=None):
+        """Store the scenes and the sampling settings (see the class docstring)."""
         self.scenes, self.n_tgt, self.min_gap, self.max_gap = scenes, n_tgt, min_gap, max_gap
         self.he, self.split, self.length, self.seed = holdout_every, split, length, seed
 
@@ -189,6 +190,7 @@ class SceneViews(Dataset):
         return is_heldout(i, self.he)
 
     def __len__(self):
+        """Length of the (virtual) dataset; samples are drawn at random, so this is just a large number."""
         return self.length
 
     def __getitem__(self, i):

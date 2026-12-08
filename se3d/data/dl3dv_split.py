@@ -80,12 +80,15 @@ def build_parser():
 
 
 def main():
+    """Label candidate scenes indoor / outdoor with CLIP and write train.txt, test.txt and labels.json."""
     args = build_parser().parse_args()
+    # Pool: the first --n scenes of the fixed order; a scene counts only if its cams.json exists (prep finished)
     order = open(osp.join(OUT, "scenes.txt")).read().split()[:args.n]
     pool = [s for s in order if osp.exists(osp.join(OUT, s, "cams.json"))]
     cand = test_candidates(order, pool, args.protect)
     labels = clip_labels(cand)
     train, test = split_scenes(pool, labels, cand, args.n_test)
+    # Save the split and the labels, then print a summary
     os.makedirs(args.out, exist_ok=True)
     open(osp.join(args.out, "train.txt"), "w").write("\n".join(train) + "\n")
     open(osp.join(args.out, "test.txt"), "w").write("\n".join(sorted(test)) + "\n")

@@ -33,6 +33,7 @@ def merge(base, K):
 
 
 def main(argv=None):
+    """Command line: merge the shards of one scoreboard method."""
     p = argparse.ArgumentParser(description="Merge scoreboard shard folders <base>_sh{k}of{K} into <base>.")
     p.add_argument("base"); p.add_argument("K", type=int)
     a = p.parse_args(argv)

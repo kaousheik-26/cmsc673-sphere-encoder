@@ -34,6 +34,7 @@ def main(d):
         m = z["known_obj"] & (z["d_gt"] > 0) & (z["d_render"] > 0)
         num += float((z["d_gt"][m] * z["d_render"][m]).sum())
         den += float((z["d_render"][m] ** 2).sum())
+    # Least-squares scale s minimising sum (d_gt - s * d_render)^2
     s = num / max(den, 1e-9)
     print(f"global scale (GT / ours) = {s:.4f}")
     print(f"{'az':>5} | known: absrel raw  scaled   n   | new: absrel raw  scaled   n")

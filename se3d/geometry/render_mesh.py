@@ -34,6 +34,11 @@ class TexturedMesh:
     side centred at the origin. Holds v [V,3], f [F,3] int32, uv [V,2], tex [1,h,w,3], vn [V,3]."""
 
     def __init__(self, obj_path, axis=OBJ_TO_ZUP, normalize="syncdreamer", device="cuda"):
+        """Load `obj_path`, apply the 3x3 `axis` rotation, normalise (or not, normalize=None) and find the texture.
+
+        Raises ValueError when the mesh has no UV coordinates or no texture image.
+        """
+        # why: process=False keeps the vertex order, so the UVs still match their vertices
         m = trimesh.load(obj_path, process=False, force="mesh")
         v = np.asarray(m.vertices, dtype=np.float64) @ axis.T
         if normalize == "syncdreamer":  # unit max bbox side, bbox center at origin
@@ -42,6 +47,7 @@ class TexturedMesh:
         self.scale_info = {"axis": axis.tolist(), "normalize": normalize}
         self.v = torch.tensor(v, dtype=torch.float32, device=device)
         self.f = torch.tensor(np.asarray(m.faces), dtype=torch.int32, device=device)
+        # Texture: from the OBJ material if trimesh found one, else from the usual GSO texture paths
         vis = m.visual
         uv = getattr(vis, "uv", None)
         img = None
@@ -75,6 +81,7 @@ class Renderer:
     """nvdiffrast rasteriser with fixed world-space lights (view-independent shading)."""
 
     def __init__(self, device="cuda"):
+        """Create the nvdiffrast CUDA context and put the fixed lights on `device`."""
         import nvdiffrast.torch as dr
 
         self.dr = dr
@@ -89,14 +96,17 @@ class Renderer:
         """Render one view with ssaa x ssaa supersampling.
         Returns {"rgb": [H,W,3] on `background`, "alpha": [H,W], "depth": [H,W] (0 = background)}."""
         dr = self.dr
+        # Render at ssaa x the size (K scaled to match), then average down at the end
         H, W = height * ssaa, width * ssaa
         Ks = np.array(K, dtype=np.float64).copy()
         Ks[:2] *= ssaa
+        # World -> OpenCV camera -> OpenGL camera (y and z negated) -> clip space
         w2c = torch.tensor(np.asarray(w2c), dtype=torch.float32, device=self.device)
         v_cam = mesh.v @ w2c[:3, :3].T + w2c[:3, 3]
         v_gl = v_cam * torch.tensor([1.0, -1.0, -1.0], device=self.device)
         P = torch.tensor(opengl_proj(Ks, W, H), dtype=torch.float32, device=self.device)
         clip = torch.cat([v_gl, torch.ones_like(v_gl[:, :1])], -1) @ P.T
+        # Rasterise; then texture lookup and Lambert shading with the fixed world-space lights
         rast, _ = dr.rasterize(self.ctx, clip[None], mesh.f, (H, W))
         uv, _ = dr.interpolate(mesh.uv[None], rast, mesh.f)
         albedo = dr.texture(mesh.tex, uv, filter_mode="linear")
@@ -106,6 +116,7 @@ class Renderer:
         # two-sided: also light back faces seen through holes
         lam = torch.maximum(lam, (-nrm @ self.light_dirs.T).clamp_min(0) @ self.light_w)
         shade = albedo * (AMBIENT + lam)[..., None]
+        # Camera-space z per pixel (OpenCV depth) and coverage; antialias smooths the silhouette edges
         zc, _ = dr.interpolate(v_cam[None, :, 2:3].contiguous(), rast, mesh.f)
         alpha = (rast[..., 3:4] > 0).float()
         col = torch.cat([shade * alpha, alpha], -1)  # premultiplied, bg = 0

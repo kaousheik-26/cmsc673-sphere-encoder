@@ -60,8 +60,10 @@ def build_parser():
 
 
 def main():
+    """Train LatentMoveNet on the r2_pattern cache and save the best model by test-object LPIPS."""
     args = build_parser().parse_args()
     os.makedirs(args.out, exist_ok=True)
+    # Load the cached latents, target images and cameras of all objects.
     c = torch.load(args.cache)
     O, deltas = len(c["objs"]), c["deltas"]
     se2 = SE2("large-fdlite-256")
@@ -72,7 +74,10 @@ def main():
     zg = c["zgt"].float().view(O, len(deltas), T, C).cuda()
     xt = c["x_tgt"].cuda()  # [O,Dn,3,H,W] half
     W, K = c["w2c"].numpy(), c["K"].float().cuda()  # [O,1+Dn,4,4], [O,1+Dn,3,3]
+    # why: cameras relative to the source, source at distance 1, so the model sees only the camera change,
+    # not the absolute pose or the scene scale.
     rel = torch.tensor(np.stack([normalise_cameras(W[o], 0, mode="src_dist")[0] for o in range(O)]), dtype=torch.float32).cuda()
+    # Split objects, then build the model, optimiser and LR schedule.
     te, tr = split_objects(O, args.n_test, args.overfit_one)
     net = LatentMoveNet().cuda()
     opt = torch.optim.AdamW(net.parameters(), lr=args.lr, weight_decay=0.05, betas=(0.9, 0.95))
@@ -80,16 +85,19 @@ def main():
     lp = _lpips_net("vgg", "cuda") if args.img_weight > 0 else None
 
     def forward(idx):
+        """Predict the target tokens for objects idx at all azimuth steps -> [B,Dn,T,C] (not yet spherified)."""
         idx = torch.tensor(idx, device="cuda")
         return net(z0[idx][:, None], K[idx, :1], rel[idx, :1], K[idx, 1:], rel[idx, 1:]).float()  # [B,Dn,T,C]
 
     @torch.no_grad()
     def dec_lp(z, gt):  # [N,T,C] latents vs [N,3,H,W] images -> per-image LPIPS, in chunks (memory)
+        """Decode latents z (spherified, a = 0) and return the LPIPS of each image vs gt."""
         return torch.cat([lpips(se2.to01(se2.decode(se2.spherify(z[i:i + 16]), None, 0.0)), gt[i:i + 16]).flatten()
                           for i in range(0, len(z), 16)])
 
     @torch.no_grad()
     def evaluate(idx, with_baselines=False):
+        """Mean decode LPIPS per azimuth step for objects idx: the model, and optionally copy-z0, z* and z_gt."""
         net.eval()
         pr = torch.cat([forward(idx[i:i + 4]) for i in range(0, len(idx), 4)])  # [n,Dn,T,C]
         gt = xt[idx].flatten(0, 1).float()
@@ -101,28 +109,35 @@ def main():
         net.train()
         return {k: {"mean": v.mean().item(), "by_delta": dict(zip(deltas, v.tolist()))} for k, v in res.items()}
 
+    # Baselines on the test objects before training (the model starts as "copy z0").
     base = evaluate(te, True)
     print("baselines (test):", {k: round(v["mean"], 4) for k, v in base.items()}, flush=True)
     hist = [{"step": 0, "test": base["model"]["mean"]}]
+    # (best test LPIPS, step); 9.0 is larger than any LPIPS.
     best = (9.0, 0)
     for step in range(1, args.steps + 1):
+        # Sample a batch of train objects (with replacement); each uses all azimuth steps.
         idx = [tr[i] for i in torch.randint(len(tr), (min(args.batch, len(tr)),)).tolist()]
         with torch.autocast("cuda", dtype=torch.bfloat16):
             pr = forward(idx)
         pr = pr.float()
+        # Latent loss on the sphere against the target latents (z* or z_gt).
         y = tgt[torch.tensor(idx, device="cuda")]
         ps = se2.spherify(pr.flatten(0, 1))
         loss = latent_move_loss(ps, y.flatten(0, 1))
+        # Optional image loss (LPIPS + L1) through the frozen decoder.
         if lp is not None:
             sub = torch.randperm(ps.shape[0], device="cuda")[:8]  # decode a subset (memory)
             xh = se2.decode(ps[sub], None, 0.0) * 0.5 + 0.5
             xg = xt[torch.tensor(idx, device="cuda")].flatten(0, 1)[sub].float()
             loss = loss + args.img_weight * (lp(xh * 2 - 1, xg * 2 - 1).mean() + (xh - xg).abs().mean())
+        # Step with gradient clipping at 1.0.
         opt.zero_grad(set_to_none=True)
         loss.backward()
         torch.nn.utils.clip_grad_norm_(net.parameters(), 1.0)
         opt.step()
         sched.step()
+        # Validate on test objects and on 40 train objects (to see overfitting); keep the best by test LPIPS.
         if step % args.val_every == 0 or step == args.steps:
             ev = evaluate(te)
             trv = evaluate(tr[:40])

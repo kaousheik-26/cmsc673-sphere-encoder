@@ -56,6 +56,7 @@ def pattern_stats(dl, deltas, M, T, C):
     O = dl.shape[0]
     res = {}
     for k, d in enumerate(deltas):
+        # P2: unit deltas of all objects (u) and of their token-mean part (g); coherence = |mean of unit vectors|.
         u = unit(dl[:, k])
         g = unit(dl[:, k].view(O, T, C).mean(1))
         cos = u @ u.T
@@ -65,6 +66,7 @@ def pattern_stats(dl, deltas, M, T, C):
                   "tokenmean_share": (dl[:, k].view(O, T, C).mean(1).norm(dim=-1) ** 2 * T / dl[:, k].norm(dim=-1) ** 2).mean().item(),
                   "obj_energy_share": ((dl[:, k].view(O, T, C).norm(dim=-1) ** 2 * M).sum(1) / (dl[:, k].view(O, T, C).norm(dim=-1) ** 2).sum(1)).mean().item(),
                   "obj_token_share": M.float().mean(1).mean().item()}
+    # P3: cosine between the +d and -d deltas of the same object.
     for d in deltas:
         if -d in deltas and d > 0:
             kp, km = deltas.index(d), deltas.index(-d)
@@ -79,6 +81,7 @@ def pattern_stats(dl, deltas, M, T, C):
     # P5 low rank over all deltas
     A = dl.flatten(0, 1)
     A = A - A.mean(0)
+    # why: eigenvalues of the small (n x n) Gram matrix A A^T, not an SVD of the wide A (D = T * C columns).
     sv = torch.linalg.eigvalsh(A @ A.T).flip(0).clamp_min(0)  # squared singular values
     ev = (sv.cumsum(0) / sv.sum()).cpu().numpy()
     return {"by_delta": res, "composition": comp,
@@ -92,6 +95,7 @@ def ridge_cv_lambda(X1, Y, lams=(1e-1, 1e0, 1e1, 1e2, 1e3, 1e4)):
     for lam in lams:
         err = 0.0
         for f_ in range(4):
+            # Fit the ridge on 3 folds (closed form) and add the squared error on the held-out fold.
             vi = torch.arange(X1.shape[0], device=X1.device) % 4 == f_
             A, B = X1[~vi], Y[~vi]
             W = torch.linalg.solve(A.T @ A + lam * torch.eye(A.shape[1], device=A.device), A.T @ B)
@@ -112,8 +116,10 @@ def build_parser():
 
 
 def main():
+    """Collect z0, z* and z_gt for all objects, run P1-P7, and save the latents cache, pattern.json and a picture."""
     args = build_parser().parse_args()
     os.makedirs(args.out, exist_ok=True)
+    # Read all search records and keep only objects with every camera step.
     rows = []
     for f in sorted(glob.glob(osp.join(args.runs, "part*", "results.json"))):
         for r in json.load(open(f))["results"]:
@@ -126,6 +132,7 @@ def main():
     print(f"{len(objs)} objects with all {len(deltas)} camera steps {deltas}", flush=True)
     se2 = SE2("large-fdlite-256")
     O, Dn = len(objs), len(deltas)
+    # Per object: cameras of the source + targets, encoder latents, the saved z*, images and the object-token mask.
     Z0, ZS, ZG, XT, X0, M, WC, KC = [], [], [], [], [], [], [], []
     for o in objs:
         v = load_views(osp.join(DATA, "sv3d21", o))
@@ -143,10 +150,12 @@ def main():
         ZS.append(torch.stack([torch.load(have[(o, d)]["file"]).cuda().flatten() for d in deltas]))
         XT.append(x[idx].half())
         X0.append(x[0].half())
+        # Object tokens: source alpha pooled to the 16x16 token grid, > 0.5.
         M.append(F.adaptive_avg_pool2d(v["alpha"][0][None, None].float(), 16).flatten() > 0.5)
     Z0, ZS, ZG = torch.stack(Z0).float(), torch.stack(ZS).float(), torch.stack(ZG).float()  # [O,D], [O,Dn,D]
     XT, X0, M = torch.stack(XT), torch.stack(X0), torch.stack(M)
     T, C = se2.latent_shape
+    # Save the cache (fp16 latents) that r2_delta_model.py reads.
     torch.save({"objs": objs, "deltas": deltas, "z0": Z0.half().cpu(), "zstar": ZS.half().cpu(), "zgt": ZG.half().cpu(),
                 "x_tgt": XT.cpu(), "x_src": X0.cpu(), "w2c": torch.tensor(np.stack(WC)), "K": torch.tensor(np.stack(KC))},
                osp.join(args.out, "latents.pt"))
@@ -154,6 +163,7 @@ def main():
     out = {"objects": O, "deltas": deltas}
 
     def stats(dl, name):
+        """Run pattern_stats on deltas dl, store the result under out[name] and print a short form."""
         out[name] = pattern_stats(dl, deltas, M, T, C)
         print(name, json.dumps(out[name], indent=None)[:1500], flush=True)
 
@@ -174,6 +184,7 @@ def main():
 
     @torch.no_grad()
     def dec_lpips(z, x):
+        """Decode flat latents z [N,T*C] (spherified, a = 0) in chunks of 16 -> LPIPS [N] vs images x."""
         vals = []
         for i in range(0, len(z), 16):
             zz = se2.spherify(z[i:i + 16].view(-1, T, C))
@@ -189,10 +200,12 @@ def main():
     Xte1 = torch.cat([Xte, torch.ones(len(te), 1, device=Xte.device)], 1)
     p7 = {}
     for k, d in enumerate(deltas):
+        # Baselines on the test objects: copy z0, the searched z*, and the encoder's z_gt.
         xt = XT[te, k]
         res = {"identity": dec_lpips(Z0[te], xt).mean().item(),
                "oracle_zstar": dec_lpips(ZS[te, k], xt).mean().item(),
                "ceiling_zgt": dec_lpips(ZG[te, k], xt).mean().item()}
+        # Learned moves from train objects: one mean delta for all, and a ridge map (PCA of z0) -> delta.
         for nm, dl in (("zstar", dS), ("zgt", dG)):
             m = dl[tr, k].mean(0)
             res[f"mean_delta_{nm}"] = dec_lpips(Z0[te] + m, xt).mean().item()
@@ -208,11 +221,13 @@ def main():
     rows_img = []
     with torch.no_grad():
         for k, d in enumerate(deltas):
+            # Only 4 camera steps (+-34, +-86 deg) to keep the picture small.
             if d not in (34, -34, 86, -86):
                 continue
             m = dS[tr, k].mean(0)
             for i in te[:4]:
                 imgs = [X0[i].float()]
+                # Columns: source, z0 + t * mean delta for t = 0, 1, 4, 16, then the true target.
                 for t in (0, 1, 4, 16):
                     zz = se2.spherify((Z0[i] + t * m).view(1, T, C))
                     imgs.append(se2.to01(se2.decode(zz, None, 0.0))[0])

@@ -50,6 +50,7 @@ class GSModel:
     """Gaussian parameters (means, scales, quats, opacities, sh0, shN) and the SH degree."""
 
     def __init__(self, params, sh_degree):
+        """Keep the parameter dict (raw, unactivated values) and the maximum SH degree."""
         self.params = params
         self.sh_degree = sh_degree
 
@@ -65,6 +66,7 @@ def render_gs(gs, w2c, K, height, width, background=1.0, sh_degree=None):
     from gsplat import rasterization
 
     p = gs.params
+    # Add a camera axis if one camera is given, and share one K over all cameras
     w2c = torch.as_tensor(w2c, dtype=torch.float32, device=p["means"].device)
     K = torch.as_tensor(K, dtype=torch.float32, device=p["means"].device)
     if w2c.ndim == 2:
@@ -74,6 +76,7 @@ def render_gs(gs, w2c, K, height, width, background=1.0, sh_degree=None):
     colors = torch.cat([p["sh0"], p["shN"]], 1)
     sh = gs.sh_degree if sh_degree is None else sh_degree
     bg = torch.full((w2c.shape[0], 3), float(background), device=w2c.device)
+    # Activate the raw parameters (normalised quats, exp scales, sigmoid opacity); "RGB+ED" adds expected depth
     out, alpha, info = rasterization(
         p["means"], F.normalize(p["quats"], dim=-1), torch.exp(p["scales"]),
         torch.sigmoid(p["opacities"]), colors, w2c, K, width, height,
@@ -100,6 +103,8 @@ def fit_gs(images, w2cs, K, init_xyz, init_rgb, iters=2000, depths=None, depth_w
     w2cs = torch.as_tensor(w2cs, dtype=torch.float32, device=dev)
     K = torch.as_tensor(K, dtype=torch.float32, device=dev)
 
+    # Subsample the init points to at most max_init (memory), then build the Gaussian parameters:
+    # isotropic scale = mean kNN distance, identity rotation, opacity 0.5, colour from the points, no higher SH
     if init_xyz.shape[0] > max_init:
         idx = torch.randperm(init_xyz.shape[0], device=dev)[:max_init]
         init_xyz, init_rgb = init_xyz[idx], init_rgb[idx]
@@ -114,11 +119,13 @@ def fit_gs(images, w2cs, K, init_xyz, init_rgb, iters=2000, depths=None, depth_w
         "sh0": torch.nn.Parameter(_rgb_to_sh0(init_rgb)[:, None, :]),
         "shN": torch.nn.Parameter(torch.zeros(n, nsh, 3, device=dev)),
     })
+    # One Adam per parameter group (gsplat strategies need this); the means LR decays 100x over the run
     lrs = {"means": 1.6e-4 * scene_scale, "scales": 5e-3, "quats": 1e-3, "opacities": 5e-2,
            "sh0": 2.5e-3, "shN": 2.5e-3 / 20}
     optimizers = {k: torch.optim.Adam([params[k]], lr=lrs[k], eps=1e-15) for k in params}
     means_sched = torch.optim.lr_scheduler.ExponentialLR(optimizers["means"], gamma=0.01 ** (1.0 / iters))
 
+    # Densify / prune every 100 steps between ~10 % and 75 % of the run; why: opacity reset is off (huge period)
     strategy = DefaultStrategy(
         refine_start_iter=min(200, iters // 10), refine_stop_iter=int(iters * 0.75),
         refine_every=100, reset_every=10**9, verbose=False,
@@ -140,20 +147,24 @@ def fit_gs(images, w2cs, K, init_xyz, init_rgb, iters=2000, depths=None, depth_w
     t0 = time.time()
     order = torch.randperm(N, device=dev)
     for step in range(iters):
+        # One view per step; a new random view order after each pass over all N views
         i = order[step % N].item()
         if step % N == N - 1:
             order = torch.randperm(N, device=dev)
         vm = w2cs[i:i + 1]
         Ki = K[i] if K.ndim == 3 else K
         if pose_delta is not None:
+            # Apply the learned SE(3) correction of this view on the left of its w2c
             d = pose_delta[i:i + 1]
             dT = torch.eye(4, device=dev)[None].repeat(1, 1, 1)
             dT[:, :3, :3] = _axis_angle_to_R(d[:, :3])
             dT[:, :3, 3] = d[:, 3:]
             vm = dT @ vm
+        # why: raise the SH degree by one every 500 steps, so colour is learned before view-dependent effects
         sh_now = min(sh_degree, step // 500)
         rgb, alpha, dep, info = render_gs(gs, vm, Ki, H, W, sh_degree=sh_now)
         strategy.step_pre_backward(params, optimizers, state, step, info)
+        # Photometric loss: L1 + SSIM, optional LPIPS (inputs in [-1, 1]), optional depth loss
         gt = images[i:i + 1]
         l1 = (rgb - gt).abs().mean()
         loss = l1
@@ -170,6 +181,7 @@ def fit_gs(images, w2cs, K, init_xyz, init_rgb, iters=2000, depths=None, depth_w
                 a = (a - a.mean()) / (a.std() + 1e-6)
                 b = (b - b.mean()) / (b.std() + 1e-6)
                 loss = loss + depth_weight * (1 - (a * b).mean())
+        # Update; why: step_post_backward runs after the optimizer step, as gsplat's DefaultStrategy expects
         loss.backward()
         for opt in optimizers.values():
             opt.step()
@@ -188,7 +200,11 @@ def fit_gs(images, w2cs, K, init_xyz, init_rgb, iters=2000, depths=None, depth_w
 
 
 def points_from_views(images, depths, masks, w2cs, K, stride=1):
-    """unproject RGB-D views to a colored point cloud (world frame)."""
+    """Unproject RGB-D views to a coloured point cloud in the world frame -> (xyz [P,3], rgb [P,3]).
+
+    Only pixels with depth > 0 (and mask > 0.5 when masks are given) are used; stride > 1 keeps
+    one pixel per stride x stride block to make the cloud smaller.
+    """
     from se3d.geometry.cameras import unproject_depth
 
     xyz, rgb = [], []

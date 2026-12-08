@@ -30,6 +30,7 @@ def sample_cams(name, n):
 
 
 def main():
+    """Render --views random views of one GSO object and write the images, depths and cameras.json."""
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--object", default="ASICS_GEL1140V_WhiteBlackSilver")
     p.add_argument("--views", type=int, default=64)
@@ -40,6 +41,7 @@ def main():
     rend = Renderer()
     mesh = TexturedMesh(f"{GSO_RAW}/{args.object}/meshes/model.obj", axis=np.eye(3))
     K = syncdreamer_K(256)
+    # Render each sampled camera and record its pose; cameras.json is written last
     frames = []
     for v, (az, el) in enumerate(sample_cams(args.object, args.views)):
         w2c = orbit_w2c(az, el, 1.5)

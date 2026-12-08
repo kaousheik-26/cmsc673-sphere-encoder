@@ -264,6 +264,7 @@ def selection_score(val, val_alphas, unseen):
 
 
 def main():
+    """Train the camera adapter end to end: split objects, build data and model, train, validate, keep the best checkpoint."""
     args = build_parser().parse_args()
     os.makedirs(args.out, exist_ok=True)
     torch.manual_seed(args.seed)
@@ -290,6 +291,7 @@ def main():
     lp = _lpips_net("vgg", "cuda") if args.stage == 2 else None
 
     def validate_all():
+        """Validate on the validation objects (and on unseen objects if any); returns one flat dict of scores."""
         out = validate(se2, net, vds, args, osp.join(args.out, "val_grid.png"), lp)
         if vds_unseen is not None:
             unseen = validate(se2, net, vds_unseen, args, osp.join(args.out, "val_grid_unseen.png"), lp)
@@ -310,6 +312,7 @@ def main():
         step = 0
         best_score = float("inf")
     t0 = time.time()
+    # training loop: one loss per batch (latent loss; stage 2 adds the image loss), one optimiser step
     while step < args.steps:
         for batch in dl:
             loss, logs = step_loss(se2, net, batch, args, lp)
@@ -325,6 +328,7 @@ def main():
                 hist.append({"step": step, **validate_all()})
                 print(f"val@{step}", {k: round(v, 4) for k, v in hist[-1].items()}, flush=True)
                 torch.save(net.state_dict(), osp.join(args.out, "adapter_last.pt"))
+                # keep the checkpoint with the lowest validation LPIPS (on unseen objects when they exist)
                 if args.save_best:
                     score = selection_score(hist[-1], args.val_alphas, vds_unseen is not None)
                     if score < best_score:

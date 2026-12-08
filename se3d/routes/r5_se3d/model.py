@@ -87,6 +87,7 @@ class Sphere3D(nn.Module):
     """
 
     def __init__(self, K=8, N=256, C_in=384, d=512, depth=6, heads=8, C_lat=48, attn="global", n_harm=0, cond_dim=0, d_depth=0, inject=False):
+        """Build the layers (see the class docstring for the arguments)."""
         super().__init__()
         d_depth = d_depth or depth
         self.cond_dim = cond_dim
@@ -147,6 +148,7 @@ class Sphere3DQ(nn.Module):
     M latent tokens in every block. Kept so these checkpoints and the training option keep working."""
 
     def __init__(self, K=12, N=256, C_in=384, d=512, depth=6, heads=8, C_lat=64, M=256, pool_depth=2):
+        """Build the layers: view-token encoder, M learned queries, latent blocks and cross-attention decoder."""
         super().__init__()
         self.K, self.N, self.C_in, self.C_lat, self.n_lat = K, N, C_in, C_lat, M
         dec = lambda: nn.TransformerDecoderLayer(d, heads, 4 * d, dropout=0.0, activation="gelu", batch_first=True, norm_first=True)
@@ -190,6 +192,7 @@ class MVDisc(nn.Module):
     alternating frame/global attention, mean + max pooling -> one logit per object."""
 
     def __init__(self, K=12, N=256, C_in=384, d=256, depth=4, heads=4):
+        """Build the layers: token projection, position, transformer blocks and a linear head on mean + max pooling."""
         super().__init__()
         self.N, self.C_in = N, C_in
         self.inp, self.pos = nn.Linear(C_in, d), nn.Parameter(torch.randn(1, K * N, d) * 0.02)

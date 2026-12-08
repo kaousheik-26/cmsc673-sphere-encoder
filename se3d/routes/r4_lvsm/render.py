@@ -57,6 +57,7 @@ def split_metrics(ps, lp, held):
 
 @torch.no_grad()
 def main():
+    """Render one scene along its real camera path: ours and LVSM next to the true views, with metrics, a video and a grid."""
     args = build_parser().parse_args()
     cfg = json.load(open(osp.join(args.model_dir, "config.json")))["args"]
     if cfg.get("data", "local") == "local":
@@ -66,6 +67,7 @@ def main():
         sid = args.scene or (cfg["scene_ids"] or prepped_scenes(1))[0]
         sc = load_prepped(osp.join(PREP_ROOT, sid), stride=cfg.get("frame_stride", 1))
     gap = args.gap // cfg.get("frame_stride", 1)  # --gap is in original frames; indices below are in the model's (strided) frames
+    # 2 inputs a, b and every frame between them as targets; cameras normalised exactly as in training
     a, b, idx = window(len(sc["c2w"]), gap, args.start)
     c2w = normalise_poses(sc["c2w"][idx])
     x = (sc["images"][idx].float() / 255.0).cuda()
@@ -84,6 +86,7 @@ def main():
     ours, pix, gt = torch.cat(ours), torch.cat(pix), x[2:]
     order = torch.tensor(idx[2:]).argsort()  # frames a+1 .. b-1 in time order
     ours, pix, gt, frames = ours[order], pix[order], gt[order], torch.tensor(idx[2:])[order]
+    # held-out frames (index % 8 == 4) were never inputs or targets in training, so they are scored apart
     held = frames % 8 == 4
     res = {}
     for name, xh in (("ours", ours), ("lvsm_pixels", pix)):

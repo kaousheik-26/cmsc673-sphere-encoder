@@ -49,6 +49,7 @@ def embed_captions(caps, tok, te, batch, dev):
 
 
 def main():
+    """Embed every caption of --captions with CLIP and save names + embeddings to --out."""
     a = build_parser().parse_args()
     from transformers import CLIPTextModelWithProjection, CLIPTokenizer
     dev = "cuda" if torch.cuda.is_available() else "cpu"

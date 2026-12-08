@@ -37,6 +37,7 @@ def kid(f_gen, f_ref):
     k = lambda a, b: (a @ b.T / d + 1) ** 3
     n, m = f_gen.shape[0], f_ref.shape[0]
     kxx, kyy, kxy = k(f_gen, f_gen), k(f_ref, f_ref), k(f_gen, f_ref)
+    # why: drop the diagonal (self-similarity) terms to make the estimate unbiased
     sxx = (kxx.sum() - kxx.diag().sum()) / (n * (n - 1))
     syy = (kyy.sum() - kyy.diag().sum()) / (m * (m - 1))
     return float(sxx + syy - 2 * kxy.mean())

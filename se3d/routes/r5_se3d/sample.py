@@ -81,6 +81,7 @@ def generate(m, seeds, angles, clean, K, rho=0.0, c=None, w=1.0):
     gens = [torch.Generator(device=dev).manual_seed(int(s)) for s in seeds]
 
     def rnd():
+        """Fresh noise for every sample from its own generator, put on the object sphere."""
         z = torch.stack([torch.randn(m.n_lat, m.C_lat, device=dev, generator=g) for g in gens])
         if rho > 0:
             sh = torch.stack([torch.randn(256, m.C_lat, device=dev, generator=g) for g in gens])
@@ -90,6 +91,7 @@ def generate(m, seeds, angles, clean, K, rho=0.0, c=None, w=1.0):
     ws = guidance_schedule(w, len(angles) + 1)
 
     def dec(z, ang, w):  # classifier-free guidance: null + w * (caption - null), back on each view's sphere
+        """One decode with classifier-free guidance w (plain conditional decode when w = 1 or no caption)."""
         if c is None or w == 1.0:
             return m.decode(z, ang, c).float()
         dc, du = m.decode(z, ang, c).float(), m.decode(z, ang, None).float()
@@ -142,6 +144,7 @@ def strip(rows):
 
 
 def main(argv=None):
+    """Sweep the sampling configs, generate many samples with the best one, select the most realistic and save images + scores."""
     p = argparse.ArgumentParser(description="SE3D sampling sweep + generation + automatic selection (see the module docstring).")
     p.add_argument("--ckpt", required=True, help="SE3D checkpoint (EMA weights are used)")
     p.add_argument("--split", required=True, help="split json {train, test}")
@@ -166,10 +169,13 @@ def main(argv=None):
 
     S = json.load(open(a.split))
     random.seed(1)
+    # realism bank: features of --bank training objects. A sample's score = cosine to its nearest bank object
     bank_dirs = sorted(random.sample(S["train"], a.bank))
     dl = torch.utils.data.DataLoader(Objects(bank_dirs, [views[i] for i in FV]), batch_size=32, num_workers=4)
     bank = torch.cat([feat(x.cuda()) for x in dl])  # [bank, 384]
     print("bank", bank.shape, flush=True)
+    # calibration: the same score for the real test objects, re-drawn by SE2 so they look like decoded images.
+    # why: tau (10th percentile) then means "as real as 90% of real objects"
     tl = torch.utils.data.DataLoader(Objects(S["test"], [views[i] for i in FV]), batch_size=16, num_workers=4)
     cal = []
     with torch.no_grad():
@@ -182,6 +188,7 @@ def main(argv=None):
 
     @torch.no_grad()
     def run(seeds, angles, clean, keep_imgs=0):
+        """Generate the given seeds in batches and score them: realism (nearest-bank cosine), nearest object, foreground, features."""
         sims, nns, fgs, fts, imgs = [], [], [], [], []
         for i in range(0, len(seeds), a.batch):
             sd = seeds[i:i + a.batch]

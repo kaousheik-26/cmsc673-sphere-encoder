@@ -26,6 +26,7 @@ def select_best(rows, n):
 
 
 def main(argv=None):
+    """Score one caption row with CLIP, apply the pick rule and write best20.json."""
     p = argparse.ArgumentParser(description="Pick the best samples of a caption scoreboard row (realistic + right caption + most consistent).")
     p.add_argument("row", help="scoreboard method folder (samples.pt + eval.json)")
     p.add_argument("--n", type=int, default=20)

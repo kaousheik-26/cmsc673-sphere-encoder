@@ -88,6 +88,7 @@ class ObjaverseViews(Dataset):
 
     def __init__(self, root, objects=None, n_src=1, n_tgt=3, seed=0, deterministic=False,
                  src_views=None, tgt_views=None, length=None, cam_norm="all_views"):
+        """Store the settings and the object list (see the class docstring for the arguments)."""
         self.root = root
         self.cam_norm = cam_norm
         objs = objects or list_objects(root)
@@ -99,9 +100,11 @@ class ObjaverseViews(Dataset):
         self.length = length
 
     def __len__(self):
+        """Number of items: --length if given, else the number of objects."""
         return self.length or len(self.objs)
 
     def __getitem__(self, i):
+        """Item i: the source and target views of one object with their cameras, normalised as in training."""
         oi = i % len(self.objs)
         meta = json.load(open(osp.join(self.root, self.objs[oi], "cameras.json")))
         fr = meta["frames"]

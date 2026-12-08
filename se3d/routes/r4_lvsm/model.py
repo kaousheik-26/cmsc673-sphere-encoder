@@ -37,6 +37,7 @@ class RMSNorm(nn.Module):
     """RMS normalisation over the last dimension with a learned gain (computed in fp32, as in LVSM)."""
 
     def __init__(self, dim, eps=1e-5):
+        """dim: feature size; eps: small number that keeps the division stable."""
         super().__init__()
         self.eps = eps
         self.weight = nn.Parameter(torch.ones(dim))
@@ -51,6 +52,7 @@ class Attention(nn.Module):
     """Multi-head self-attention with RMS-normalised queries and keys (QK-norm), no biases."""
 
     def __init__(self, dim, head_dim):
+        """dim: model width; head_dim: channels per attention head (heads = dim // head_dim)."""
         super().__init__()
         self.head_dim = head_dim
         self.to_qkv = nn.Linear(dim, 3 * dim, bias=False)
@@ -68,6 +70,7 @@ class MLP(nn.Module):
     """Two-layer GELU MLP without biases (hidden size ratio * dim)."""
 
     def __init__(self, dim, ratio=4):
+        """dim: model width; ratio: hidden size of the MLP = ratio * dim."""
         super().__init__()
         # the trailing Dropout(0) only keeps the module indices of LVSM's checkpoint (mlp.0 / mlp.2)
         self.mlp = nn.Sequential(nn.Linear(dim, dim * ratio, bias=False), nn.GELU(), nn.Linear(dim * ratio, dim, bias=False), nn.Dropout(0.0))
@@ -81,6 +84,7 @@ class Block(nn.Module):
     """Pre-norm transformer block: x + Attn(LN(x)), then x + MLP(LN(x))."""
 
     def __init__(self, dim, head_dim):
+        """dim: model width; head_dim: channels per attention head. LayerNorms have no bias, as in LVSM."""
         super().__init__()
         self.norm1, self.norm2 = nn.LayerNorm(dim, bias=False), nn.LayerNorm(dim, bias=False)
         self.attn, self.mlp = Attention(dim, head_dim), MLP(dim)
@@ -107,6 +111,7 @@ class LVSMSphere(nn.Module):
     """
 
     def __init__(self, d=768, head_dim=64, n_layer=24, patch=8, image_size=256, token_dim=384, grid=16):
+        """Build the LVSM body (names match the released checkpoint), LVSM's pixel head and our new SE2-latent head."""
         super().__init__()
         self.patch, self.image_size, self.grid = patch, image_size, grid
         self.r = image_size // patch // grid  # LVSM target tokens per latent token, per side (2)

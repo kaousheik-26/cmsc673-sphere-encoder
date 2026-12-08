@@ -35,6 +35,7 @@ def fidelity_summary(R):
     """A1 / A2 / A6: per "init|mu" means over the result records R of r2_latent_search.
 
     Failure = z* worse than its own init (by > 1e-3 LPIPS) or > ceiling + 0.1."""
+    # Group the records by (init, mu); each group is averaged over objects and deltas.
     groups = {}
     for r in R:
         groups.setdefault((r["init"], r["mu"]), []).append(r)
@@ -63,10 +64,13 @@ def transport_stats(zs, zgt, z0, idx):
     mean best cosine on co-visible / disoccluded tokens; plus z*-z_gt token cosines."""
     res = {}
     for name, zt in [("zstar", zs), ("zgt", zgt)]:
+        # For each target token, find the most similar source token (cosine nearest neighbour).
         sim = F.normalize(zt, dim=-1) @ F.normalize(z0, dim=-1).T  # [tgt, src]
         best, nn = sim.max(1)
         cov = idx >= 0
         if cov.any():
+            # why: tokens lie on a G x G grid; a match within 1 cell (Chebyshev distance) counts, as the GT
+            # correspondence is only exact to about one token.
             dy = (nn[cov] // G - idx[cov] // G).abs()
             dx = (nn[cov] % G - idx[cov] % G).abs()
             res[f"{name}_recall1"] = float((torch.maximum(dx, dy) <= 1).float().mean())
@@ -90,7 +94,9 @@ def build_parser():
 
 
 def main():
+    """Run analyses A1, A2, A3, A5 and A6 on a finished r2_latent_search run and write analysis.json."""
     args = build_parser().parse_args()
+    # Load the per-pair records of the search run.
     R = json.load(open(osp.join(args.run, "results.json")))["results"]
     out = {}
 
@@ -108,10 +114,12 @@ def main():
         if o not in views:
             views[o] = load_views(osp.join(DATA, args.protocol, o))
         v = views[o]
+        # Find the target view at this delta (azimuths wrapped to [-180, 180)), keep only source + target.
         azs = [((fr["azimuth"] + 180) % 360) - 180 for fr in v["frames"]]
         j = [k for k, a in enumerate(azs) if abs(a - d) < 1e-3][0]
         sub = {k: (val[[0, j]] if torch.is_tensor(val) and val.ndim >= 3 else val) for k, val in v.items() if k != "frames"}
         idx = token_source_index(sub, 1)  # per target token: source token / -1 bg / -2 disoccluded
+        # Load the searched z*, and encode the source (z0) and the true target (z_gt) with SE2.
         zs = torch.load(osp.join(args.run, "zstar", f"{o}_d{int(d)}_z0_mu0.pt")).float().cuda()
         from se3d.se2.wrapper import SE2  # lazy: only for encoding
         if "se2" not in globals():  # one model per process, kept as a module global
@@ -121,8 +129,10 @@ def main():
             zgt = se2.encode(sub["rgb"][1:2].permute(0, 3, 1, 2) * 2 - 1)[0]
         res = transport_stats(zs, zgt, z0, idx)
         a3.setdefault(int(d), []).append(res)
+    # A5: mean of the A3 stats per delta (nanmean: some pairs have no disoccluded tokens).
     out["A3_A5_by_delta"] = {d: {k: float(np.nanmean([x[k] for x in rs])) for k in rs[0]} for d, rs in sorted(a3.items())}
     json.dump(out, open(osp.join(args.run, "analysis.json"), "w"), indent=1)
+    # Print a short table.
     print("A1/A2/A6")
     for k, v in a1.items():
         print(f"  {k:14s} n={v['n']:3d} LPIPS {v['lpips']:.3f} (ceil {v['lpips_ceiling']:.3f}, beats ceil {v['frac_beats_ceiling']:.2f}, "

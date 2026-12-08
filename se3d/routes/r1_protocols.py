@@ -81,6 +81,7 @@ def summarize(per):
 
 def run_gso30(r1, objects, out):
     """SyncDreamer GSO30 protocol: 15 novel views per object from view 0; returns per-object metrics."""
+    # Load SyncDreamer's 16 fixed cameras (3x4 poses) and make them 4x4 world-to-camera matrices.
     cams = np.load(f"{DATA}/syncdreamer_meta/camera-16.npz")
     K = torch.tensor(syncdreamer_K(256), dtype=torch.float32, device="cuda")
     W2C = []
@@ -90,20 +91,25 @@ def run_gso30(r1, objects, out):
         W2C.append(torch.tensor(w, dtype=torch.float32, device="cuda"))
     per = {}
     for obj in objects:
+        # Load all 16 GT renders; view 0 is the only input.
         gts = [_rgba(f"{DATA}/gso30_syncdreamer/renders/{obj}/{i:03d}.png") for i in range(16)]
         x0, a0 = gts[0]
+        # why: generate the near views first, on both sides, so each new view has close known pixels.
         order = alt_order(16)
         targets = [(i, W2C[i]) for i in order]
+        # Run warp-and-fill. why 1.5: the orbit radius of SyncDreamer's cameras (used for the depth scale).
         t0 = time.time()
         views, inter, info, P = r1.run_cams(x0, a0, K, W2C[0], targets,
                                             scale_fn=lambda d, m: orbit_unitbox_scale(d, m, K, W2C[0], 1.5), src_key=0)
         sec = time.time() - t0
+        # Score the 15 novel views (1..15) against GT, full image and alpha-masked.
         by_idx = {int(v["az"]): v for v in views}
         pred = torch.stack([by_idx[i]["rgb"].permute(2, 0, 1) for i in range(1, 16)])
         gt = torch.stack([gts[i][0].permute(2, 0, 1) for i in range(1, 16)])
         msk = torch.stack([gts[i][1] for i in range(1, 16)])
         m = all_metrics(pred, gt, msk)
         per[obj] = {**m, "seconds": sec}
+        # Save a 2-row grid: GT on top, ours below.
         save_image(torch.cat([torch.stack([gts[i][0].permute(2, 0, 1) for i in range(16)]),
                               torch.stack([by_idx[i]["rgb"].permute(2, 0, 1) for i in range(16)])]),
                    osp.join(out, f"{obj}.png"), nrow=16)
@@ -115,6 +121,7 @@ def run_co3d(r1, seqs, out):
     """CO3D dev protocol: all other frames of each sequence from frame 0; returns per-sequence metrics."""
     per = {}
     for seq in seqs:
+        # Load the frames, cameras and per-frame intrinsics; frame 0 is the input, all others are targets.
         v = load_views(f"{DATA}/co3d_dev/{seq}")
         meta = json.load(open(f"{DATA}/co3d_dev/{seq}/cameras.json"))
         Ks = [torch.tensor(fr["K"], dtype=torch.float32, device="cuda") for fr in meta["frames"]]
@@ -129,9 +136,11 @@ def run_co3d(r1, seqs, out):
             R_orbit = orbit_radius_from_axes(v["w2c"])
             scale_fn = lambda d, m: R_orbit / torch.quantile(d[m], 0.90).item()
             print(f"{seq}: no MVS depth on source; orbit radius from camera axes = {R_orbit:.3f}", flush=True)
+        # Run warp-and-fill over the real target cameras.
         t0 = time.time()
         views, inter, info, P = r1.run_cams(v["rgb"][0], v["alpha"][0], Ks[0], v["w2c"][0], targets, scale_fn, src_key=0)
         sec = time.time() - t0
+        # Score: mean metrics, plus LPIPS and azimuth per view (to see how error grows with angle).
         by = {int(x["az"]): x for x in views}
         idx = list(range(1, len(Ks)))
         pred = torch.stack([by[j]["rgb"].permute(2, 0, 1) for j in idx])
@@ -140,6 +149,7 @@ def run_co3d(r1, seqs, out):
         m["per_view_lpips"] = [all_metrics(pred[k:k + 1], gt[k:k + 1])["lpips_vgg"] for k in range(len(idx))]
         m["angles"] = [meta["frames"][j]["azimuth"] for j in idx]
         per[seq] = {**m, "seconds": sec}
+        # Save a 2-row grid: real frames on top, ours below (column 0 is the input).
         save_image(torch.cat([v["rgb"].permute(0, 3, 1, 2), torch.stack([by[j]["rgb"].permute(2, 0, 1) for j in range(len(Ks))])]),
                    osp.join(out, f"{seq}.png"), nrow=len(Ks))
         print(seq, {k: (round(x, 3) if isinstance(x, float) else x) for k, x in per[seq].items() if k != "per_view_lpips"}, flush=True)
@@ -163,7 +173,9 @@ def build_parser():
 
 
 def main():
+    """Run Route 1 on one protocol (gso30 or co3d) and write metrics.json and one grid per object."""
     args = build_parser().parse_args()
+    # why: only flags given on the command line override R1Config; the others keep the config defaults.
     cfg = R1Config(**{f.name: getattr(args, f.name) for f in dataclasses.fields(R1Config) if getattr(args, f.name) is not None})
     os.makedirs(args.out, exist_ok=True)
     r1 = R1(cfg)
@@ -173,6 +185,7 @@ def main():
     else:
         objs = args.objects or sorted(os.listdir(f"{DATA}/co3d_dev"))
         per = run_co3d(r1, objs, args.out)
+    # Average over objects and save everything in one json.
     summ = summarize(per)
     json.dump({"protocol": args.protocol, "config": dataclasses.asdict(cfg), "summary": summ, "per_object": per},
               open(osp.join(args.out, "metrics.json"), "w"), indent=1)

@@ -32,6 +32,7 @@ def splat_points(xyz, cols, K_tgt, w2c_tgt, H, W, splat_radius=1):
     target camera. Returns feat [H,W,C], known [H,W] bool, depth [H,W]."""
     dev = xyz.device
     uv, z = project_points(xyz, K_tgt, w2c_tgt)
+    # Pass 1: build the z-buffer (minimum depth per pixel) over the centre pixel and, if asked, its 4 neighbours
     zbuf = torch.full((H * W,), float("inf"), device=dev)
     offs = [(0, 0)] if splat_radius == 0 else [(0, 0), (1, 0), (-1, 0), (0, 1), (0, -1)]
     cand = []
@@ -43,6 +44,7 @@ def splat_points(xyz, cols, K_tgt, w2c_tgt, H, W, splat_radius=1):
         idx = v * W + u
         zbuf.scatter_reduce_(0, idx[ok], zz[ok], reduce="amin")
         cand.append((idx, ok, zz))
+    # Pass 2: write the features of the samples that won the z-test at their pixel
     known = torch.isfinite(zbuf)
     feat = torch.zeros(H * W, cols.shape[-1], device=dev)
     for idx, ok, zz in cand:
@@ -54,7 +56,12 @@ def splat_points(xyz, cols, K_tgt, w2c_tgt, H, W, splat_radius=1):
 
 def forward_warp(src_rgb, src_depth, K_src, w2c_src, K_tgt, w2c_tgt, H, W, src_mask=None,
                  splat_radius=1, extra=None):
-    """src_rgb [h,w,3], src_depth [h,w] (0 = invalid). extra: optional [h,w,C] warped too."""
+    """Warp a source RGB-D view into the target camera with a z-buffer.
+
+    src_rgb [h,w,3], src_depth [h,w] (0 = invalid); src_mask: optional [h,w] bool of pixels to warp.
+    extra: optional [h,w,C] warped too.
+    Returns (rgb [H,W,3], known [H,W] bool, depth [H,W]) and, with extra, also the warped extra [H,W,C].
+    """
     m = src_depth > 0 if src_mask is None else (src_mask & (src_depth > 0))
     pw, valid = unproject_depth(src_depth, K_src, w2c_src, m)
     cols = src_rgb[valid]
@@ -80,6 +87,7 @@ def mask_hygiene(rgb, known, erode=3, dilate=7, dilate_iters=5, small_hole_inpai
     unknown = 1 - k
     if small_hole_inpaint:
         # holes that vanish under a 3x3 opening of the known mask are "small"
+        # (implemented as a morphological close of the known mask: holes that the close fills are small)
         ker = np.ones((erode, erode), np.uint8)
         closed = cv2.morphologyEx(k, cv2.MORPH_CLOSE, ker)
         small = (closed == 1) & (k == 0)
@@ -87,13 +95,17 @@ def mask_hygiene(rgb, known, erode=3, dilate=7, dilate_iters=5, small_hole_inpai
             img = cv2.inpaint(img, small.astype(np.uint8), 3, cv2.INPAINT_TELEA)
             k = np.where(small, 1, k).astype(np.uint8)
             unknown = 1 - k
+    # why: dilate the unknown mask so the generator can also fix the unreliable pixels at hole borders
     gen = cv2.dilate(unknown, np.ones((dilate, dilate), np.uint8), iterations=dilate_iters)
     t = lambda a: torch.tensor(a, device=dev)
     return t(img.astype(np.float32) / 255.0), t(k.astype(bool)), t(gen.astype(bool))
 
 
 def prefill(rgb, known, mode="nn"):
-    """fill unknown pixels of rgb [H,W,3] in [0,1] (torch)."""
+    """Fill unknown pixels of rgb [H,W,3] in [0,1] (torch) with `mode` ('nn', 'telea', 'median', 'blur').
+
+    known [H,W] bool. Known pixels are never changed. With no known pixel the result is flat grey 0.5.
+    """
     dev = rgb.device
     img = (np.clip(_np(rgb), 0, 1) * 255).astype(np.uint8)
     k = _np(known).astype(bool)
@@ -102,6 +114,7 @@ def prefill(rgb, known, mode="nn"):
     if not k.any():
         return torch.full_like(rgb, 0.5)
     if mode == "nn":
+        # Distance transform with pixel labels gives, for each pixel, the label of its nearest known pixel
         _, labels = cv2.distanceTransformWithLabels((~k).astype(np.uint8), cv2.DIST_L2, 5,
                                                     labelType=cv2.DIST_LABEL_PIXEL)
         ys, xs = np.nonzero(k)
@@ -147,6 +160,7 @@ def with_background(rgb, known_obj, bg=1.0, margin=16):
     pixels inside hull+margin that the warp missed stay unknown (disocclusions and
     the silhouette band). Returns (rgb with bg painted, known_total bool)."""
     dev = rgb.device
+    # Region = convex hull of the warped object, grown by `margin` px (3x3 dilation, `margin` times)
     k = _np(known_obj).astype(np.uint8)
     region = np.zeros_like(k)
     pts = cv2.findNonZero(k)

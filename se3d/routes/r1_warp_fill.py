@@ -100,6 +100,7 @@ def _imagenet_classifier():
 
     @torch.no_grad()
     def predict(x01):
+        """x01 [B,3,H,W] in [0,1] -> [B,1000] ImageNet class probabilities."""
         x = torch.nn.functional.interpolate(x01, size=cfg["input_size"][1:], mode="bicubic", antialias=True)
         return m((x - mean) / std).softmax(-1)
 
@@ -119,10 +120,13 @@ def color_match(x_gen, x_ref, mask, white_frac=0.3):
     to white so the backdrop is not tinted."""
     A = x_gen[:, mask].T  # [n,3]
     B = x_ref[:, mask].T
+    # why: add white -> white anchor rows (at least 64, or white_frac of the pixel count) so the
+    # fit keeps the white backdrop white.
     nw = max(64, int(white_frac * A.shape[0]))
     ones = torch.ones(nw, 3, device=A.device)
     A = torch.cat([A, ones])
     B = torch.cat([B, ones])
+    # Solve [A 1] M = B for the 4x3 affine map, then apply it to every pixel.
     A1 = torch.cat([A, torch.ones_like(A[:, :1])], 1)
     M = torch.linalg.lstsq(A1.double(), B.double()).solution.float()  # [4,3]
     out = torch.cat([x_gen.flatten(1).T, torch.ones_like(x_gen.flatten(1).T[:, :1])], 1) @ M
@@ -135,6 +139,8 @@ def feather_paste(x, x_warp, known, px):
     if px > 0:
         r = int(2 * px)
         k = -torch.nn.functional.max_pool2d(-k, 2 * r + 1, 1, r)  # erode by r
+        # why: erode first, then blur (separable Gaussian, sigma = px, radius 3 sigma), so the weight fades to
+        # about 0 at the edge of the known region and no warp pixel leaks into the holes.
         ker = torch.exp(-torch.arange(-3 * r, 3 * r + 1, device=x.device).float() ** 2 / (2 * px * px))
         ker = ker / ker.sum()
         k = torch.nn.functional.conv2d(k, ker.view(1, 1, 1, -1), padding=(0, 3 * r))
@@ -173,6 +179,7 @@ class R1:
     """Warp-and-fill generator: frozen SE2 projector + MoGe-2 depth + a growing point cloud."""
 
     def __init__(self, cfg: R1Config):
+        """Load the frozen SE2 model and MoGe-2 (not needed for pure GT depth); the classifier loads on first use."""
         self.cfg = cfg
         self.se2 = SE2(cfg.model, decoder_ckpt=cfg.decoder_ckpt or None)
         self.depth = MoGeDepth() if cfg.depth_source != "gt" else None
@@ -192,13 +199,16 @@ class R1:
         obj_mask [H,W] bool: known OBJECT pixels used for colour matching."""
         x = x_init
         mm = m[None]
+        # One HQS step per angle a: SE2 makes a natural image, then the known pixels pull it back.
         for a in schedule:
             with torch.no_grad():
+                # Encode ([0,1] -> [-1,1]), rotate toward the noise e by a degrees, decode (larger a = larger change).
                 z = self.se2.encode(x[None] * 2 - 1)
                 z = self.se2.rotate(z, e, a) if a > 0 else z
                 x_gen = self.se2.to01(self.se2.decode(z, y, a))[0]
                 if self.cfg.color_match and obj_mask is not None and obj_mask.sum() > 200:
                     x_gen = color_match(x_gen, x_warp, obj_mask)
+            # Data consistency: hard paste of the known pixels, or the HQS weighted mean (lam = weight of x_gen).
             if self.cfg.hard_paste:
                 x = mm * x_warp + (1 - mm) * x_gen
             else:
@@ -213,15 +223,19 @@ class R1:
         cfg, se2 = self.cfg, self.se2
         lp = _lpips_net("vgg", "cuda")
         m = known.float()[None, None]
+        # Target image: warp pixels where known, the current output in the holes.
         T = (m * x_warp[None] + (1 - m) * x[None]).detach()
+        # why: holes get a lower L1 weight because their target is only a guess.
         w = m + (1 - m) * cfg.latent_refine_hole_w
         with torch.no_grad():
             z0 = se2.encode(x[None] * 2 - 1)
+        # Optimise the free tensor u; spherify(u) keeps z on the SE2 sphere.
         u = z0.clone().requires_grad_(True)
         opt = torch.optim.Adam([u], lr=cfg.latent_refine_lr)
         for _ in range(cfg.latent_refine_steps):
             z = se2.spherify(u)
             xh = se2.decode(z, y, 0.0) * 0.5 + 0.5
+            # Loss = LPIPS to T + weighted L1 to T + a pull toward the start latent z0 (mu * 2 (1 - cos)).
             cosz = (z * z0).flatten(1).sum(1) / (z.flatten(1).norm(dim=1) * z0.flatten(1).norm(dim=1))
             loss = lp(xh * 2 - 1, T * 2 - 1).mean() + (w * (xh - T).abs()).mean() + cfg.latent_refine_mu * 2 * (1 - cosz).mean()
             opt.zero_grad(set_to_none=True)
@@ -241,11 +255,13 @@ class R1:
                   gt_depth_fn=None):
         """Orbit cameras (object-centric GSO). gt_depth_fn(az) -> GT depth (oracle only)."""
         dev = x0.device
+        # Source and target cameras on the orbit at the source elevation; targets in generation order.
         w2c0 = torch.tensor(orbit_w2c(src_az, src_el, radius), dtype=torch.float32, device=dev)
         targets = [(az, torch.tensor(orbit_w2c(az, src_el, radius), dtype=torch.float32, device=dev))
                    for az in self.target_order(target_azs)]
 
         def scale_fn(d0, m0):
+            """Scale for the source depth d0 on mask m0: GT fit (oracle), q95 limb rule, or orbit_unitbox_scale."""
             if self.cfg.depth_scale == "gt" and gt_depth0 is not None:
                 return align_scale_shift(d0, gt_depth0, m0)[0]
             if self.cfg.depth_scale == "limb":  # silhouette depth ~ distance to the orbit centre
@@ -261,8 +277,11 @@ class R1:
         maps the source monocular depth to the camera units; gt_depth_fn(key) (oracle)."""
         cfg, se2 = self.cfg, self.se2
         dev = x0.device
+        # why: one fixed noise point e (from the seed) for all views, so the fills of all views look alike.
         e = se2.sample_noise(1, torch.Generator(device="cuda").manual_seed(cfg.seed))
+        # Class label for the SE2 decoder (None = unconditional).
         y = self.class_label(x0.permute(2, 0, 1))
+        # Source depth: GT (oracle) or MoGe-2, scaled to the camera units by scale_fn.
         m0 = alpha0 > 0.5
         if cfg.depth_source in ("gt", "gt_src"):
             d0 = gt_depth0
@@ -272,23 +291,30 @@ class R1:
             s = scale_fn(d0, m0)
             d0 = d0 * s
             self.last_scale = s
+        # Start the point cloud with the source pixels.
         P = PointCloud(dev)
         P.add_view(x0, d0, K, w2c0, m0, view_id=0, edge_thresh=cfg.pc_edge_thresh, erode=cfg.pc_erode)
 
         views = [{"az": src_key, "rgb": x0, "mask": m0, "w2c": w2c0, "K": K, "generated": False}]
         inter = []
         t0 = time.time()
+        # Autoregressive loop: warp all points so far into the target, fill it, add its new pixels to the cloud.
+        # why: the order of targets matters; near views first give later views more known pixels.
         for k, tgt in enumerate(targets, start=1):
             az, w2c = tgt[0], tgt[1]
             Kt = tgt[2] if len(tgt) > 2 else K   # per-target intrinsics (real photos)
+            # 1. Splat the point cloud into the target camera (z-buffer); pixels with no point are unknown.
             rgb_w, known_obj, d_w = P.render(Kt, w2c, H, W)
+            # 2. White outside the object hull (with an unknown band), clean the mask, pre-fill the holes.
             rgb_b, known = with_background(rgb_w, known_obj, margin=cfg.bg_margin)
             if cfg.hygiene:
                 rgb_b, known, _ = mask_hygiene(rgb_b, known)
             x_pre = prefill_object(rgb_b, known, known_obj, cfg.prefill) if cfg.prefill_hull else prefill(rgb_b, known, cfg.prefill)
             x_warp = rgb_b.permute(2, 0, 1)
+            # 3. SE2 fills the holes with data consistency (HQS) over the angle schedule.
             x = self.project(x_warp, known.float(), x_pre.permute(2, 0, 1), y,
                              e if cfg.share_e else se2.sample_noise(1), cfg.schedule, cfg.lam, obj_mask=known_obj)
+            # Optional: a clean pass with no known pixels, latent refinement, a final paste of the known pixels.
             if cfg.clean_alpha >= 0:
                 x = self.project(x_warp, torch.zeros_like(known.float()), x, y, e, [cfg.clean_alpha], 1.0, obj_mask=known_obj)
             if cfg.latent_refine_steps > 0:
@@ -298,9 +324,12 @@ class R1:
             elif cfg.final_paste == "feather":
                 x = feather_paste(x, x_warp, known, cfg.feather_px)
             x_hwc = x.permute(1, 2, 0).contiguous()
+            # 4. New object pixels: non-white, inside the dilated known hull, and not known before.
             region = hull_mask(known_obj, cfg.new_px_hull_dilate)
             fg = (nonwhite(x_hwc, cfg.fg_thresh) & region) | known_obj
             new = fg & ~known_obj
+            # 5. Depth of the new pixels: GT (oracle) or MoGe-2 aligned to the rendered depth so the seam matches;
+            # then add the new pixels to the point cloud.
             if new.any():
                 if cfg.depth_source in ("gt", "gt_new"):
                     dk = gt_depth_fn(az)
@@ -314,6 +343,7 @@ class R1:
                         dk = s_ * dk + t_
                 P.add_view(x_hwc, dk, Kt, w2c, new & mv & (dk > 0), view_id=k, edge_thresh=cfg.pc_edge_thresh,
                            erode=0)  # do not erode the thin band of new pixels
+            # Keep the view (and debug images) for the outputs and the optional splat fit.
             v_rec = {"az": az, "rgb": x_hwc, "mask": fg, "w2c": w2c, "K": Kt, "generated": True}
             if cfg.save_views:
                 v_rec.update({"d_render": d_w, "known_obj": known_obj, "new": new,
@@ -323,6 +353,8 @@ class R1:
                           "known": known.float()})
         gen_time = time.time() - t0
 
+        # Optional sweeps (VistaDream style): fit a 3D splat to all views, then pull each generated view
+        # toward its splat render with low-angle HQS steps (all pixels count as known).
         for sweep in range(cfg.final_sweeps):
             gs = self.fit(views, K, P)
             for v in views:
@@ -385,6 +417,7 @@ def run_gso(args, cfg):
     targets = target_azimuths(args.max_az, cfg.step_deg)
     per = {}
     for obj in args.objects:
+        # Load the input view (azimuth 0, elev 30) and its camera; GT depth is used only in oracle modes.
         dev_v = load_views(osp.join(DATA, "dev_orbit", obj))
         azs = [fr["azimuth"] for fr in dev_v["frames"]]
         x0, a0, d0 = dev_v["rgb"][0], dev_v["alpha"][0], dev_v["depth"][0]
@@ -392,6 +425,7 @@ def run_gso(args, cfg):
         gt_fn = None
         if cfg.depth_source in ("gt", "gt_new"):
             gt_fn = oracle_depth_fn(obj, K)
+        # Generate all target views on the orbit (radius 1.5, elev 30).
         t0 = time.time()
         views, inter, info, P = r1.run_scene(x0, a0, K, 0.0, 30.0, 1.5, list(targets), gt_depth0=d0, gt_depth_fn=gt_fn)
         info["scene_seconds"] = time.time() - t0
@@ -408,6 +442,7 @@ def run_gso(args, cfg):
         ring = load_views(osp.join(DATA, "ring32", obj))
         r_az = [((fr["azimuth"] + 180) % 360) - 180 for fr in ring["frames"]]
         inside, outside = split_ring(r_az, args.max_az, targets)
+        # sub(idx): the ring data at the given view indices (only tensors with a view axis are indexed).
         sub = lambda idx: {k: (v[idx] if torch.is_tensor(v) and v.ndim > 2 else v) for k, v in ring.items() if k != "frames"}
         gs = r1.fit(views, K, P)
         gs_m = {"interleaved": eval_views(gs, sub(inside))[0], "extrapolated": eval_views(gs, sub(outside))[0]}
@@ -427,10 +462,12 @@ def run_gso(args, cfg):
             mesh = TexturedMesh(f"{SD_MESHES}/{obj}/meshes/model.obj", axis=np.array(align[obj]["R"]))
             rend = Renderer()
             Kn = K.cpu().numpy() if torch.is_tensor(K) else np.asarray(K)
+            # 121 cameras on a smooth path over the covered arc; GT frames are rendered from the mesh.
             Wp = [orbit_w2c(a, 30.0, 1.5) for a in np.linspace(-args.max_az, args.max_az, 121)]
             gtp = torch.stack([rend.render(mesh, Kn, w, 256, 256)["rgb"].permute(2, 0, 1) for w in Wp])
 
             def path(g):
+                """Render splat g at the path cameras Wp, 8 cameras per batch -> [N,3,H,W] in [0,1]."""
                 with torch.no_grad():
                     return torch.cat([render_gs(g, torch.tensor(np.stack(Wp[i:i + 8]), dtype=torch.float32, device="cuda"), K, 256, 256)[0]
                                       for i in range(0, len(Wp), 8)]).permute(0, 3, 1, 2).clamp(0, 1)
@@ -447,6 +484,7 @@ def run_gso(args, cfg):
             gt = dev_v["rgb"][azs.index(float(it["az"]))].permute(2, 0, 1) if float(it["az"]) in azs else torch.ones_like(it["out"])
             rows += [it["warp"], it["pre"], it["out"], gt]
         save_image(torch.stack(rows), osp.join(out_root, f"{obj}_steps.png"), nrow=4)
+        # Debug: save each generated view with its depths, masks and the GT depth as npz.
         if cfg.save_views:
             os.makedirs(osp.join(out_root, f"{obj}_views"), exist_ok=True)
             gt_fn = oracle_depth_fn(obj, K)
@@ -455,12 +493,14 @@ def run_gso(args, cfg):
                                     rgb=v["rgb"].cpu().numpy(), d_render=v["d_render"].cpu().numpy(),
                                     d_new=v["d_new"].cpu().numpy(), known_obj=v["known_obj"].cpu().numpy(),
                                     new=v["new"].cpu().numpy(), d_gt=gt_fn(v["az"]).cpu().numpy())
+        # One row with all views sorted by azimuth, then a one-line log per object.
         ring_imgs = [v["rgb"].permute(2, 0, 1) for v in sorted(views, key=lambda v: v["az"])]
         save_image(torch.stack(ring_imgs), osp.join(out_root, f"{obj}_ring.png"), nrow=len(ring_imgs))
         print(obj, json.dumps({"view_lpips": round(view_m.get("lpips_vgg", -1), 3), "view_psnr": round(view_m.get("psnr", -1), 2),
                                "gs_int": round(gs_m["interleaved"]["psnr"], 2), "gs_ext": round(gs_m["extrapolated"]["psnr"], 2),
                                "gt_int": round(gs_m["gt_interleaved"]["psnr"], 2), "gt_ext": round(gs_m["gt_extrapolated"]["psnr"], 2),
                                "sec": round(info["scene_seconds"], 1)}), flush=True)
+    # Mean over objects of each float metric: views, and each splat setting.
     keys = lambda d: [k for k in d if isinstance(d[k], float)]
     summ = {"views": {k: float(np.mean([per[o]["views"][k] for o in per])) for k in keys(per[args.objects[0]]["views"])}}
     for s in ["interleaved", "extrapolated", "gt_interleaved", "gt_extrapolated"]:
@@ -494,6 +534,7 @@ def config_from_args(args):
 
 
 def main():
+    """Parse the flags, build the config and run R1 on the GSO dev objects."""
     args = build_parser().parse_args()
     cfg = config_from_args(args)
     print("CONFIG", dataclasses.asdict(cfg), flush=True)
