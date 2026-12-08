@@ -1,20 +1,40 @@
 ## Working code for CMSC673 Capstone in Machine Learning
-All team members have a separate branch (dev-<member_name>), making progress on different threads of the same project parallely.
 
-### Inverse problems (branch dev-apoorva)
+What can a pretrained **Sphere Encoder 2 (SE2)** latent do beyond generating images? This repository collects four
+threads of the project. Each one lives in its own numbered folder with its own README (user guide), code and unit
+tests. The shared SE2 code (`sphere/`, `train.py`, `sample.py`, `edit.py`, `scripts/`) stays at the repository root
+and is used by all four.
 
-Can the pretrained Sphere Encoder repair damaged images (blur, noise, haze, overexposure)? The user guide, results, setup and commands to reproduce everything are in [inverse/README.md](inverse/README.md). In short:
+| # | Folder | Question | Start here |
+|---|---|---|---|
+| 01 | [`01_intrinsic/`](01_intrinsic/) | **Intrinsic properties of the latent.** Can a latent edit turn an RGB image into depth, normals or segmentation? Is the latent space biased toward one direction? Is the content code stable across an A → B → A class round trip? | [`01_intrinsic/README.md`](01_intrinsic/README.md) |
+| 02 | [`02_noise_removal/`](02_noise_removal/) | **Noise removal / inverse problems.** Can SE2 repair damaged images (blur, noise, haze, overexposure) and Gaussian-splatting artifacts, compared with restoration baselines? | [`02_noise_removal/README.md`](02_noise_removal/README.md) |
+| 03 | [`03_3d_visualization/`](03_3d_visualization/) | **3D with the SE2 latent.** One image → 3D object, a scene from 2 posed views, text → multi-view 3D object. | [`03_3d_visualization/README.md`](03_3d_visualization/README.md) |
+| 04 | [`04_audio_visual_generation/`](04_audio_visual_generation/) | **Audio and audio-visual generation.** Text → sound as mel spectrograms in the SE2 image/latent space, and "images that sound" (one canvas that is both a picture and a spectrogram). | [`04_audio_visual_generation/README.md`](04_audio_visual_generation/README.md) |
 
-- `sphere_ir/` is the shared library (damage models, the restoration loop, the one-step latent fix, metrics, figures)
-- `inverse/`, `baselines/` and `splat/` hold the experiments, one script each
-- `python inverse/serve.py` shows the results page at http://localhost:8000
-- `python -m pytest` runs the unit tests (CPU only, no checkpoint needed)
+```
+.
+├── 01_intrinsic/                 depth / normals / segmentation probes, latent bias, round-trip prior
+├── 02_noise_removal/             inverse problems: sphere_ir library, inverse/, baselines/, splat/, tests/
+├── 03_3d_visualization/          se3d package: image->3D, two-view scenes, text->3D
+├── 04_audio_visual_generation/   audio_text: text-to-audio and images that sound
+├── sphere/  train.py  sample.py  edit.py  cli_utils.py  scripts/  fdr6/   shared SE2 code (upstream)
+└── workspace/                    (git-ignored) checkpoints, datasets and outputs used by all folders
+```
 
+**Tests** run per folder (each folder has its own requirements):
+
+```bash
+PYTHONPATH=01_intrinsic python -m pytest 01_intrinsic/experiments
+python -m pytest 02_noise_removal
+cd 03_3d_visualization && python -m pytest se3d/tests -q && cd ..
+cd 04_audio_visual_generation/audio_text && python -m pytest && cd -
+```
+
+Each team member works on a separate branch (`dev-<member_name>`); finished work is merged into `main` and placed
+in the matching numbered folder.
 
 ## Sphere Encoder 2
-
-> **3D tasks with the SE2 latent** (one image → 3D object, scene from 2 posed views, text → multi-view 3D object)
-> live in [`se3d/`](se3d/). Start with [`se3d/README.md`](se3d/README.md); results are in [`se3d/results/`](se3d/results/).
 
 ### Installation
 
