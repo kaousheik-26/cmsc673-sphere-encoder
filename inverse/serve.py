@@ -1,8 +1,10 @@
 """
-serve the results page locally. index.html holds only the page content (the
-artifact host adds the document around it), so it is wrapped in a document
-skeleton here: doctype, utf-8 and viewport. everything else, such as the
-figures, is served as is.
+serve the results page locally.
+
+index.html holds only the page content (the artifact host adds the document
+around it), so it is wrapped in a document skeleton here: doctype, utf-8 and
+viewport. everything else, such as the figures, is served as is. the page is
+read on every request, so edits show on reload.
 
 usage:
     python inverse/serve.py              # http://localhost:8000
@@ -29,12 +31,25 @@ SKELETON = """<!doctype html>
 """
 
 
+def wrap_page(content):
+    """the page content inside the document skeleton"""
+    return SKELETON.replace("%PAGE%", content)
+
+
+def is_page_request(path):
+    """is this request path the results page (ignoring query and fragment)?"""
+    return path.split("?")[0].split("#")[0] in ("/", "/index.html")
+
+
 class Handler(http.server.SimpleHTTPRequestHandler):
+    """serves the wrapped page at / and /index.html, files for anything else"""
+
     def do_GET(self):
-        if self.path.split("?")[0].split("#")[0] not in ("/", "/index.html"):
+        """the page, wrapped and never cached, or the requested file"""
+        if not is_page_request(self.path):
             return super().do_GET()
         with open(osp.join(HERE, "index.html"), encoding="utf-8") as f:
-            body = SKELETON.replace("%PAGE%", f.read()).encode("utf-8")
+            body = wrap_page(f.read()).encode("utf-8")
         self.send_response(200)
         self.send_header("Content-Type", "text/html; charset=utf-8")
         self.send_header("Content-Length", str(len(body)))
@@ -44,15 +59,14 @@ class Handler(http.server.SimpleHTTPRequestHandler):
 
 
 def main():
+    """serve the page until ctrl+c"""
     p = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     p.add_argument("--port", type=int, default=8000)
-    p.add_argument("--host", default="127.0.0.1",
-                   help="127.0.0.1 keeps the page off the network")
+    p.add_argument("--host", default="127.0.0.1", help="127.0.0.1 keeps the page off the network")
     args = p.parse_args()
 
-    server = http.server.ThreadingHTTPServer(
-        (args.host, args.port), functools.partial(Handler, directory=HERE)
-    )
+    handler = functools.partial(Handler, directory=HERE)
+    server = http.server.ThreadingHTTPServer((args.host, args.port), handler)
     print(f"serving {HERE} at http://localhost:{args.port}  (ctrl+c to stop)", flush=True)
     server.serve_forever()
 

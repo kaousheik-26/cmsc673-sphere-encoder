@@ -243,12 +243,30 @@ PSNR / LPIPS, bold: the lowest LPIPS per row. Seconds per image on one RTX A5000
 
 ![too bright x4, all methods](figures/baselines_overexpose.jpg)
 
+## Gaussian-splat artifacts (a go/no-go check)
+
+Could the one-step fix also clean up the artifacts of a Gaussian splat trained from a few photos? We trained a splat of each of the 9 mip-NeRF 360 scenes from 6, 12 and all training photos (7,000 steps each), rendered the 246 held-out test views, and compared each render with the real photo through the ImageNet 512px checkpoint. The fix subtracts the mean shift (render minus photo) of the *other* scenes, so no scene is fixed with its own artifacts.
+
+| Training photos | Render | Angle to the photo | Shared across scenes | Encode, decode | One-step fix | Residual fix |
+| --- | --- | --- | --- | --- | --- | --- |
+| 6 | 15.8 / 0.423 | 26.8° | 0.39 | 15.0 / 0.491 | 15.2 / 0.487 | 15.5 / 0.426 |
+| 12 | 19.5 / 0.300 | 18.7° | 0.33 | 16.9 / 0.405 | 16.9 / 0.404 | 19.1 / 0.301 |
+| all | 28.1 / 0.140 | 8.5° | 0.20 | 18.7 / 0.309 | 18.6 / 0.313 | 27.5 / 0.140 |
+
+PSNR / LPIPS against the real photo. *Shared across scenes* is the cosine between an image's shift and the mean shift of the other scenes (1 means one shared direction). *Residual fix* keeps the render and adds only what the subtraction changes in the decoded image.
+
+For scale, on the same photos: blur 4px moves the latent 16.4° with 0.41 sharing, noise std 0.2 15.9° with 0.33, haze 30% 11.0° with 0.41. Photos of different scenes are 41° apart, and a photo passed once through the model scores 18.9 / 0.283.
+
+- **The artifacts do shift the latent in a shared direction**, about as consistently as known damage at 6 and 12 photos (0.39 and 0.33 against 0.33 to 0.41).
+- **But the fix doesn't help.** Subtracting the direction changes the decoded image by at most 0.11 dB and 0.005 LPIPS, while decoding at all costs 0.8 to 9.4 dB against the render: the ImageNet model reconstructs these photos at only 18.9 dB. The residual fix stays close to the render (0.3 to 0.6 dB lower PSNR, LPIPS within 0.004) but never improves on it.
+- **Verdict: no-go with this checkpoint.** A model whose reconstruction is better than the renders would be needed first.
+
 ## Setup
 
 ```bash
 conda create -n sphere python=3.10 -y && conda activate sphere
 pip install torch torchvision --index-url https://download.pytorch.org/whl/cu128
-pip install -r requirements.txt rich lpips torchmetrics   # rich is missing from requirements.txt
+pip install -r requirements.txt rich lpips torchmetrics pytest   # rich is missing from requirements.txt
 ```
 
 Data and weights go under `workspace/`, which is gitignored:
@@ -266,6 +284,21 @@ Data and weights go under `workspace/`, which is gitignored:
   - [PromptIR](https://github.com/va1shn9v/PromptIR), with `model.ckpt` from its v1.0 release in `ckpt/`
   - [DA-CLIP](https://github.com/Algolzw/daclip-uir), with `daclip_ViT-B-32.pt` and `universal-ir.pth` from [weblzw/daclip-uir-ViT-B-32-irsde](https://huggingface.co/weblzw/daclip-uir-ViT-B-32-irsde) in `pretrained/`, plus `pip install opencv-python-headless ftfy regex ema_pytorch`
   - [InstructIR](https://github.com/mv-lab/InstructIR), with `im_instructir-7d.pt` and `lm_instructir-7d.pt` from [marcosv/InstructIR](https://huggingface.co/marcosv/InstructIR) in `models/`
+- **Gaussian-splat check** (only for `splat/`):
+  - the `sphere2-large-imagenet-512px` checkpoint in `workspace/experiments/`
+  - [mip-NeRF 360](https://jonbarron.info/mipnerf360/) (`360_v2.zip` and `360_extra_scenes.zip`) unpacked into `workspace/datasets/mipnerf360/`, one folder per scene
+  - a separate env for training the splats: `conda create -n gsplat python=3.10`, then torch 2.4 (cu124), `gsplat==1.5.3` and `imageio`
+
+## Tests
+
+The unit tests cover every module of `sphere_ir/` and every script with logic of its own, one test file each in `tests/`. They run on the CPU in under a minute with no checkpoint, dataset or GPU: the Sphere Encoder is replaced by a tiny stand-in (`FakeModel` in `tests/conftest.py`) whose latent is the image itself.
+
+```bash
+python -m pytest                     # from the repository root, in the sphere env
+python -m pytest tests/test_degradations.py -q
+```
+
+`tests/test_train_sparse.py` needs `gsplat`, so it is skipped in the sphere env. Run it in the gsplat env (with pytest installed there).
 
 ## Reproducing
 
@@ -295,29 +328,59 @@ python inverse/shift_random.py
 # its direction from 64 up to all 7,169 training images
 python inverse/shift_random_ntrain.py
 
+# how each damage moves the latent, and the direction inside the loop
+python inverse/latent_analysis.py
+python inverse/latent_shift.py
+for t in deblur denoise dehaze overexpose; do python inverse/shift_figure.py --task $t; done
+
 # comparison with baselines at 256px (needs the flowers 256px checkpoint in
 # workspace/experiments/sphere2-large-flowers-256px/ and the baseline repos, see Setup)
 python baselines/compare.py
+
+# gaussian-splat check: train in the gsplat env, then check in the sphere env
+for s in bicycle bonsai counter flowers garden kitchen room stump treehill; do
+  for v in 6 12 all; do python splat/train_sparse.py --scene $s --views $v; done
+done
+python splat/latent_check.py
 
 # tables above + the data blocks of index.html
 python inverse/summarize.py
 ```
 
-`run_inverse.py` writes `summary.md`, `summary.csv` and `metrics.csv` (per image) to `workspace/inverse/<checkpoint>/<run_name>/`. A schedule string sets the latent noise angle of each pass: `"10x6"` is 6 passes at 10°, `"60-15x4"` is 4 passes going from 60° down to 15°. `--mus 0` is the plain loop.
+`run_inverse.py` writes `summary.md`, `summary.csv` and `metrics.csv` (per image) to `workspace/inverse/<checkpoint>/<run_name>/`. A schedule string sets the latent noise angle of each pass: `"10x6"` is 6 passes at 10°, `"60-15x4"` is 4 passes going from 60° down to 15°. `--mus 0` is the plain loop. Without `--levels`, each task runs at its own analysis strengths (the ones in the tables above).
 
 `run_inverse.py` also supports `--tasks underexpose` (too dark: exposure ×0.15 to ×0.05 + sensor noise). It behaves like noise, because brightening amplifies the sensor noise, so one pass with no anchor is best.
 
+## Project layout
+
+Shared code lives in a small library, `sphere_ir/`. The scripts only parse arguments, run an experiment and save its results, and none imports another script. A new damage type needs an entry in `sphere_ir/tasks.py` and its operator in `sphere_ir/degradations.py`, and every script picks it up.
+
 | File | What it does |
 | --- | --- |
-| `run_inverse.py` | damage models, the restoration loop with the anchor, metrics, sweeps |
-| `make_figure.py` | the labeled figures above |
-| `shift_direct.py` | the one-step latent fix |
-| `shift_random.py` | the one-step latent fix when each image has a random, unknown strength |
-| `shift_random_ntrain.py` | the same, with the direction built from more training images |
-| `latent_analysis.py` | how far and in which direction each damage moves the latent (and figures of it) |
-| `latent_shift.py` | the damage direction subtracted inside the restoration loop. Also holds helpers `shift_direct.py` uses |
-| `summarize.py` | the tables above, and the data blocks of `index.html` |
-| `index.html` | results page, with a tab per approach and one for the baselines |
-| `../baselines/compare.py` | the comparison with PromptIR, DA-CLIP and InstructIR |
-| `serve.py` | serves the results page locally |
-| `figures/` | the figures above (JPEG copies of the full-size PNGs) |
+| `sphere_ir/tasks.py` | the table of damage types: strengths, recommended settings, labels, figure titles |
+| `sphere_ir/degradations.py` | the damage operators, their exact anchor step, drawing damaged images |
+| `sphere_ir/model.py` | loading a checkpoint, encoding and decoding |
+| `sphere_ir/restoration.py` | the restoration loop and the one-step latent fix |
+| `sphere_ir/latents.py` | latent math: damage directions, angles, consistency |
+| `sphere_ir/data.py` | picking and loading Flowers-102 images |
+| `sphere_ir/metrics.py` | PSNR, SSIM and LPIPS |
+| `sphere_ir/figures.py` | labeled comparison figures and image grids |
+| `inverse/run_inverse.py` | sweeps of the restoration loop over strengths, schedules and anchor weights |
+| `inverse/make_figure.py` | the labeled figures above |
+| `inverse/shift_direct.py` | the one-step latent fix |
+| `inverse/shift_random.py` | the one-step latent fix when each image has a random, unknown strength |
+| `inverse/shift_random_ntrain.py` | the same, with the direction built from more training images |
+| `inverse/latent_analysis.py` | how far and in which direction each damage moves the latent (and figures of it) |
+| `inverse/latent_shift.py` | the damage direction subtracted inside the restoration loop |
+| `inverse/shift_figure.py` | figures of the direction inside the loop |
+| `inverse/summarize.py` | the tables above, and the data blocks of `index.html` |
+| `inverse/index.html` | results page, with a tab per approach and one for the baselines |
+| `inverse/serve.py` | serves the results page locally |
+| `inverse/figures/` | the figures above (JPEG copies of the full-size PNGs) |
+| `baselines/wrappers.py` | PromptIR, DA-CLIP and InstructIR behind one call each |
+| `baselines/compare.py` | the comparison with them |
+| `splat/colmap.py` | reading a scene's COLMAP cameras, poses and points |
+| `splat/training.py` | splat setup and losses that need no rasterizer |
+| `splat/train_sparse.py` | trains a splat from a few photos and renders the test views |
+| `splat/latent_check.py` | the Gaussian-splat go/no-go check |
+| `tests/` | unit tests, one file per module or script |

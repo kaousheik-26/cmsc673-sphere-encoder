@@ -1,6 +1,15 @@
 ## Working code for CMSC673 Capstone in Machine Learning
 All team members have a separate branch (dev-<member_name>), making progress on different threads of the same project parallely.
 
+### Inverse problems (branch dev-apoorva)
+
+Can the pretrained Sphere Encoder repair damaged images (blur, noise, haze, overexposure)? The user guide, results, setup and commands to reproduce everything are in [inverse/README.md](inverse/README.md). In short:
+
+- `sphere_ir/` is the shared library (damage models, the restoration loop, the one-step latent fix, metrics, figures)
+- `inverse/`, `baselines/` and `splat/` hold the experiments, one script each
+- `python inverse/serve.py` shows the results page at http://localhost:8000
+- `python -m pytest` runs the unit tests (CPU only, no checkpoint needed)
+
 
 ## Sphere Encoder 2
 

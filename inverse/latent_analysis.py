@@ -38,22 +38,16 @@ import torch  # noqa: E402
 import torch.nn.functional as F  # noqa: E402
 from matplotlib.colors import LinearSegmentedColormap  # noqa: E402
 
-sys.path.insert(0, osp.dirname(osp.abspath(__file__)))
-import run_inverse as ri  # noqa: E402
+REPO = osp.dirname(osp.dirname(osp.abspath(__file__)))
+sys.path.insert(0, REPO)
 
-# task -> strengths (mild to heavy), measurement noise, and the recommended
-# restoration (anchor weight, passes) from the readme
-TASKS = {
-    "deblur": dict(name="Blur", levels=[2, 4, 6, 8, 12], noise=0.0, mu=1000, passes=3,
-                   fmt=lambda v: f"{v:g}px"),
-    "denoise": dict(name="Noise", levels=[0.1, 0.2, 0.3, 0.4, 0.5], noise=0.0, mu=0, passes=1,
-                    fmt=lambda v: f"{v:g}"),
-    "dehaze": dict(name="Haze", levels=[0.5, 0.3, 0.2, 0.1], noise=0.02, mu=25, passes=3,
-                   fmt=lambda v: f"{v:.0%}"),
-    "overexpose": dict(name="Too bright", levels=[1.5, 2, 3, 4], noise=0.01, mu=10, passes=2,
-                       fmt=lambda v: f"x{v:g}"),
-}
-ANGLE = 10.0
+from sphere_ir.data import load_images  # noqa: E402
+from sphere_ir.degradations import Operator  # noqa: E402
+from sphere_ir.latents import angle_deg, consistency_with_others, pearson  # noqa: E402
+from sphere_ir.model import latent, load_model, null_labels, project  # noqa: E402
+from sphere_ir.restoration import PASS_ANGLE, restore  # noqa: E402
+from sphere_ir.tasks import DAMAGES, STUDIED  # noqa: E402
+
 EXAMPLES = [0, 2, 5]  # validation images shown in the token maps
 
 # colors: orange = damaged, blue = restored, grays = references
@@ -62,30 +56,22 @@ ORANGE_RAMP = ["#f7c3a8", "#f19a6f", "#eb6834", "#c24d1f", "#8f3512"]
 HEAT = LinearSegmentedColormap.from_list("heat", ["#fdf3ee", "#f19a6f", "#c24d1f", "#5e220b"])
 
 
-@torch.no_grad()
-def latent(model, x, ptdtype):
-    """[B, 3, H, W] in [0, 1] -> unit-norm latents [B, N, D] in float32"""
-    with torch.autocast(device_type="cuda", dtype=ptdtype):
-        z = model.encode((x * 2 - 1).to(ptdtype)).float()
-    return z / z.flatten(1).norm(dim=1).view(-1, 1, 1)
+def quartiles(t):
+    """[25th percentile, median, 75th percentile] of a tensor"""
+    return [t.quantile(0.25).item(), t.median().item(), t.quantile(0.75).item()]
 
 
-def angle_deg(a, b, dim):
-    """angle between a and b along dim, stable for small angles"""
-    a = a / a.norm(dim=dim, keepdim=True)
-    b = b / b.norm(dim=dim, keepdim=True)
-    return torch.rad2deg(2 * torch.asin(((a - b).norm(dim=dim) / 2).clamp(max=1)))
-
-
-def pearson(a, b):
-    """per-row correlation of [B, K] tensors"""
-    a = a - a.mean(1, keepdim=True)
-    b = b - b.mean(1, keepdim=True)
-    return (a * b).sum(1) / (a.norm(dim=1) * b.norm(dim=1) + 1e-12)
+def setting_text(damage):
+    """the recommended restoration in words, e.g. 'anchor weight 1000, 3 passes'"""
+    anchor = f"anchor weight {damage.anchor_weight:g}, " if damage.anchor_weight else "no anchor, "
+    return anchor + f"{damage.passes} pass{'es' if damage.passes > 1 else ''}"
 
 
 def analyze(model, cfg, ptdtype, clean, null, task, args):
-    spec = TASKS[task]
+    """the latent statistics of one damage type at every analysis strength.
+    returns the summary dict, the 2d shift coordinates [levels + 1, n, 2] and
+    the token maps of the example images at the heaviest strength"""
+    damage = DAMAGES[task]
     device = clean.device
     n, H = clean.shape[0], cfg.image_size
     side = H // cfg.patch_size  # 16 tokens per side
@@ -96,23 +82,23 @@ def analyze(model, cfg, ptdtype, clean, null, task, args):
     g = (flat_c @ flat_c.T).clamp(-1, 1)
     pairs = torch.rad2deg(torch.acos(g[torch.triu(torch.ones_like(g), 1) > 0]))
     recon = torch.cat([
-        latent(model, ri.project(model, clean[b:b + 8], null[b:b + 8], 0.0, ptdtype), ptdtype)
+        latent(model, project(model, clean[b:b + 8], null[b:b + 8], 0.0, ptdtype), ptdtype)
         for b in range(0, n, 8)
     ])
     refs = {"between_flowers": pairs.median().item(),
             "through_model": angle_deg(flat_c, recon.flatten(1), 1).median().item()}
 
-    out = {"name": spec["name"], "levels": [], "refs": refs}
+    out = {"name": damage.name, "levels": [], "refs": refs}
     shifts, maps = [], {}
-    for level in spec["levels"]:
-        op = ri.Operator(task, level, H, device, spec["noise"], "patchy")
+    for level in damage.levels:
+        op = Operator(task, level, H, device, damage.noise, "patchy")
         gen = torch.Generator().manual_seed(args.seed)  # same draws as the analysis runs
         ys, z_deg, z_res = [], [], []
         for b in range(0, n, 8):
             y = op.degrade(clean[b:b + 8], gen)
             torch.manual_seed(args.seed * 100003 + b)
-            restored = ri.restore(model, y, null[b:b + 8], [ANGLE] * spec["passes"], op,
-                                  spec["mu"], "adjoint", ptdtype)[0]
+            restored = restore(model, y, null[b:b + 8], [PASS_ANGLE] * damage.passes, op,
+                               damage.anchor_weight, "adjoint", ptdtype)[0]
             ys.append(y)
             z_deg.append(latent(model, y, ptdtype))
             z_res.append(latent(model, restored, ptdtype))
@@ -122,16 +108,14 @@ def analyze(model, cfg, ptdtype, clean, null, task, args):
         ang_res = angle_deg(flat_c, z_res.flatten(1), 1)
         # consistency: each image's shift vs the mean shift of the others
         delta = z_deg.flatten(1) - flat_c
-        others = (delta.sum(0, keepdim=True) - delta) / (n - 1)
-        consistency = F.cosine_similarity(delta, others, dim=1)
+        consistency = consistency_with_others(delta)
         # token maps: angle per token, pixel change per 32 x 32 patch
         tok = angle_deg(z_clean, z_deg, 2).view(n, side, side)
         pix = F.avg_pool2d((clean - y).abs().mean(1, keepdim=True), cfg.patch_size).view(n, -1)
         corr = pearson(tok.view(n, -1), pix)
 
-        q = lambda t: [t.quantile(0.25).item(), t.median().item(), t.quantile(0.75).item()]  # noqa: E731
         out["levels"].append({
-            "level": level, "angle": q(ang), "restored": q(ang_res),
+            "level": level, "angle": quartiles(ang), "restored": quartiles(ang_res),
             "consistency": consistency.mean().item(), "token_pixel_corr": corr.mean().item(),
         })
         shifts.append(delta)
@@ -148,10 +132,12 @@ def analyze(model, cfg, ptdtype, clean, null, task, args):
 
 
 def plot(task, res, coords, maps, clean, path):
-    spec = TASKS[task]
+    """the four-panel figure of one damage type: angle vs strength,
+    consistency vs strength, the 2d shift map and the token maps"""
+    damage = DAMAGES[task]
     lv = res["levels"]
     xs = np.arange(len(lv))
-    labels = [spec["fmt"](d["level"]) for d in lv]
+    labels = [damage.label(d["level"]) for d in lv]
     plt.rcParams.update({"font.size": 11, "axes.edgecolor": "#c8c8c8", "axes.labelcolor": "#333333",
                          "xtick.color": "#555555", "ytick.color": "#555555"})
     fig = plt.figure(figsize=(15, 15), facecolor="white")
@@ -160,6 +146,7 @@ def plot(task, res, coords, maps, clean, path):
     top = gs[0].subgridspec(1, 3, wspace=0.3)
 
     def clean_axes(ax):
+        """light axes: no top and right spines, faint horizontal grid"""
         for s in ("top", "right"):
             ax.spines[s].set_visible(False)
         ax.grid(axis="y", color="#ececec", linewidth=0.8)
@@ -230,16 +217,16 @@ def plot(task, res, coords, maps, clean, path):
         im = ax.imshow(maps["tok"][r].numpy(), cmap=HEAT, vmin=0, vmax=vmax, interpolation="nearest")
         ax.set_axis_off()
         ax.text(0.02, 0.02, f"r = {maps['corr'][r]:.2f} with pixel change", transform=ax.transAxes,
-                fontsize=10, color="#1a1a1a", bbox=dict(facecolor="white", edgecolor="none", pad=2, alpha=0.85))
+                fontsize=10, color="#1a1a1a",
+                bbox=dict(facecolor="white", edgecolor="none", pad=2, alpha=0.85))
         if r == 0:
             ax.set_title("how far each latent token moved", fontsize=11)
     cax = fig.add_subplot(bottom[:, 3])
     fig.colorbar(im, cax=cax).set_label("token angle to clean (degrees)")
 
     corr = lv[-1]["token_pixel_corr"]
-    setting = ("anchor weight " + str(spec["mu"]) + ", " if spec["mu"] else "no anchor, ") + \
-        f"{spec['passes']} pass{'es' if spec['passes'] > 1 else ''}"
-    fig.suptitle(f"{spec['name']}: how the latent responds to the damage", x=0.06, y=0.975,
+    setting = setting_text(damage)
+    fig.suptitle(f"{damage.name}: how the latent responds to the damage", x=0.06, y=0.975,
                  ha="left", fontsize=18, fontweight="bold")
     fig.text(0.06, 0.915,
              f"32 validation images. Restored uses the recommended setting ({setting}).\n"
@@ -251,20 +238,21 @@ def plot(task, res, coords, maps, clean, path):
 
 
 def main():
+    """measure and plot the clean vs damaged latents of every studied damage"""
     p = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    p.add_argument("--tasks", nargs="+", default=list(TASKS), choices=list(TASKS))
-    p.add_argument("--dev_dir", default=osp.join(ri.REPO, "workspace"))
+    p.add_argument("--tasks", nargs="+", default=list(STUDIED), choices=list(STUDIED))
+    p.add_argument("--dev_dir", default=osp.join(REPO, "workspace"))
     p.add_argument("--job_dir", default="sphere2-large-flowers-512px")
     p.add_argument("--num_images", type=int, default=32)
     p.add_argument("--seed", type=int, default=0)
     args = p.parse_args()
 
     device = "cuda"
-    model, cfg, ptdtype = ri.load_model(args.dev_dir, args.job_dir, device)
+    model, cfg, ptdtype = load_model(args.dev_dir, args.job_dir, device)
     data_dir = osp.join(args.dev_dir, "datasets", cfg.dataset_name)
-    clean, _, _ = ri.load_images(data_dir, "val", args.num_images, cfg.image_size)
+    clean, _, _ = load_images(data_dir, "val", args.num_images, cfg.image_size)
     clean = clean.to(device)
-    null = torch.full((clean.shape[0],), model.num_classes, device=device)
+    null = null_labels(model, clean.shape[0], device)
 
     out_dir = osp.join(args.dev_dir, "inverse", args.job_dir, "latent")
     os.makedirs(out_dir, exist_ok=True)
