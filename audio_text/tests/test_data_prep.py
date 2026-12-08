@@ -82,16 +82,18 @@ def test_caption_conflict_two_classes():
     assert set(hits("a dog barks while a cat meows")) == {"dog_bark", "cat_meow"}
 
 
-@pytest.mark.xfail(strict=True, reason="BUG (regex precision): horse_neigh r'\\bneigh' also matches 'neighbour'/'neighbor'")
 def test_neighbour_is_not_a_horse():
-    """'neighbour knocks on the door' should be knock only."""
+    """'neighbour'/'neighbor' must not trigger horse_neigh (regression: r'\\bneigh' used to match)."""
     assert hits("a neighbour knocks on the door") == ["knock"]
+    assert hits("a neighbor knocks on the door") == ["knock"]
+    assert hits("the horse neighs") == ["horse_neigh"]
 
 
-@pytest.mark.xfail(strict=True, reason="BUG (regex recall): horse_neigh r'\\bwhinny' misses 'whinnies' (its own training caption)")
 def test_whinnies_matches_horse():
     """'a horse whinnies' should be horse_neigh."""
     assert hits("a horse whinnies") == ["horse_neigh"]
+    assert hits("a pony whinnied") == ["horse_neigh"]
+    assert hits("horses whinnying") == ["horse_neigh"]
 
 
 # ---------------------------------------------------------------- prep_data / prep_data_classes / prep_data25

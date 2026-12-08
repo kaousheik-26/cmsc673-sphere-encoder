@@ -400,6 +400,9 @@ the real models are the smoke scripts: `smoke_cpu.py` (CPU, full SE2) and `smoke
   `its_distill.py`, and the first (overwritten) filter graph in `slides_av/make_av.py`.
 * **Naming.** `data15` / `ev15_*` hold 14 classes; Strategy 1's "frozen" SE2 is itself audio-fine-tuned
   (`text25c_20k`).
+* **horse_neigh caption regex was fixed after data prep.** `events_classes.py` used to match "neighbour"/"neighbor"
+  and miss "whinnies"/"whinnied"; it is fixed now, but `data15` was built with the old pattern, so re-running
+  `prep_data15.py` may select a slightly different set of horse/knock clips than the reported runs used.
 * **Scale of evaluation.** Accuracies use CLAP / CLIP as judges and small test sets (10 clips per class; 14 held-out
   pairs), so differences of a few points are within noise; best-of-n numbers in `its_eval2.py` select with the same
   models that score them (optimistic).

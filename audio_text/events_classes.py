@@ -27,7 +27,8 @@ EVENTS = {
                     ["a sheep bleating", "a goat bleating", "sheep baaing"], "lambs calling in a field"),
     "pig_oink": (["/t/dd00018"], r"\boink|\bpigs? (oink|grunt|squeal|snort)",
                  ["a pig oinking", "pigs grunting", "a pig squealing"], "hogs snorting in a pen"),
-    "horse_neigh": (["/m/07q5rw0"], r"\bneigh|\bwhinny|\bhorses? (neigh|whinny|snort)",
+    # (?!bou?r) keeps 'neighbour'/'neighbor' out; whinn(y|ies|ied|ying) covers the verb forms.
+    "horse_neigh": (["/m/07q5rw0"], r"\bneigh(?!bou?r)|\bwhinn(y|ies|ied|ying)\b|\bhorses? (neigh|whinn|snort)",
                     ["a horse neighing", "a horse whinnies", "the neigh of a horse"], "a pony calling in a stable"),
     "duck_quack": (["/m/07qdb04"], r"\bquack|\bducks? (quack|call)",
                    ["a duck quacking", "ducks quacking", "the quack of a duck"], "mallards on a pond"),
