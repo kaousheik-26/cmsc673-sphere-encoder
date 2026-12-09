@@ -17,11 +17,11 @@ git archive HEAD | tar -x -C "$OUT"            # tracked files only (no workspac
 rm -rf "$OUT/website"
 cp -r website/index.html website/projects website/assets "$OUT/"
 rm -f "$OUT/projects/_TEMPLATE.html"            # authoring template, not a page
-# the noise-removal results page is stored as a body fragment (serve.py adds <!DOCTYPE>, <head>, charset);
+# the image-restoration results page is stored as a body fragment (serve.py adds <!DOCTYPE>, <head>, charset);
 # write the wrapped version so it renders the same as a static file
-python3 -c "import sys; sys.path.insert(0, '02_noise_removal/inverse'); from serve import wrap_page; \
+python3 -c "import sys; sys.path.insert(0, '02_image_restoration/inverse'); from serve import wrap_page; \
 p = sys.argv[1]; s = open(p, encoding='utf-8').read(); open(p, 'w', encoding='utf-8').write(wrap_page(s))" \
-  "$OUT/02_noise_removal/inverse/index.html"
+  "$OUT/02_image_restoration/inverse/index.html"
 touch "$OUT/.nojekyll"                          # serve folders starting with _ and skip Jekyll processing
 echo "built $OUT ($(du -sh "$OUT" | cut -f1))"
 

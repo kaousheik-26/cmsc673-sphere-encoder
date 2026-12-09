@@ -14,7 +14,7 @@ and <dev_dir>/baselines/results_allinone/summary.json, the comparison with
 PromptIR, DA-CLIP and InstructIR at 256px (baselines/compare.py).
 
 usage:
-    python 02_noise_removal/inverse/summarize.py
+    python 02_image_restoration/inverse/summarize.py
 """
 
 import argparse
@@ -26,7 +26,7 @@ import sys
 from collections import defaultdict
 
 HERE = osp.dirname(osp.abspath(__file__))
-GROUP = osp.dirname(HERE)  # 02_noise_removal: sphere_ir
+GROUP = osp.dirname(HERE)  # 02_image_restoration: sphere_ir
 REPO = osp.dirname(GROUP)  # repository root: the shared sphere package and workspace/
 sys.path[:0] = [GROUP, REPO]
 

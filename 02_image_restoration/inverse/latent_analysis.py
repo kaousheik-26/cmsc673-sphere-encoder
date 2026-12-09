@@ -20,7 +20,7 @@ writes latent_<task>.png and latent_summary.json to
 <dev_dir>/inverse/<job_dir>/latent/.
 
 usage:
-    python 02_noise_removal/inverse/latent_analysis.py --tasks deblur denoise dehaze overexpose
+    python 02_image_restoration/inverse/latent_analysis.py --tasks deblur denoise dehaze overexpose
 """
 
 import argparse
@@ -38,7 +38,7 @@ import torch  # noqa: E402
 import torch.nn.functional as F  # noqa: E402
 from matplotlib.colors import LinearSegmentedColormap  # noqa: E402
 
-GROUP = osp.dirname(osp.dirname(osp.abspath(__file__)))  # 02_noise_removal: sphere_ir, baselines, splat
+GROUP = osp.dirname(osp.dirname(osp.abspath(__file__)))  # 02_image_restoration: sphere_ir, baselines, splat
 REPO = osp.dirname(GROUP)  # repository root: the shared sphere package and workspace/
 sys.path[:0] = [GROUP, REPO]
 

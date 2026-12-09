@@ -13,7 +13,7 @@ latent_shift.py.
 writes shift_<task>.png to <dev_dir>/inverse/<job_dir>/latent/.
 
 usage (after latent_shift.py):
-    python 02_noise_removal/inverse/shift_figure.py --task deblur
+    python 02_image_restoration/inverse/shift_figure.py --task deblur
 """
 
 import argparse
@@ -23,7 +23,7 @@ import sys
 
 import torch
 
-GROUP = osp.dirname(osp.dirname(osp.abspath(__file__)))  # 02_noise_removal: sphere_ir, baselines, splat
+GROUP = osp.dirname(osp.dirname(osp.abspath(__file__)))  # 02_image_restoration: sphere_ir, baselines, splat
 REPO = osp.dirname(GROUP)  # repository root: the shared sphere package and workspace/
 sys.path[:0] = [GROUP, REPO]
 

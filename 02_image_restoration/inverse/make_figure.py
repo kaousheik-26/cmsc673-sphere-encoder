@@ -13,8 +13,8 @@ figures in the readme.
 writes <dev_dir>/inverse/<job_dir>/figure_<task>_<level>_passes_<..>.png, or --out.
 
 usage (~30 s each):
-    python 02_noise_removal/inverse/make_figure.py --task deblur
-    python 02_noise_removal/inverse/make_figure.py --task denoise --level 0.2 --passes 1 2 3
+    python 02_image_restoration/inverse/make_figure.py --task deblur
+    python 02_image_restoration/inverse/make_figure.py --task denoise --level 0.2 --passes 1 2 3
 """
 
 import argparse
@@ -23,7 +23,7 @@ import sys
 
 import torch
 
-GROUP = osp.dirname(osp.dirname(osp.abspath(__file__)))  # 02_noise_removal: sphere_ir, baselines, splat
+GROUP = osp.dirname(osp.dirname(osp.abspath(__file__)))  # 02_image_restoration: sphere_ir, baselines, splat
 REPO = osp.dirname(GROUP)  # repository root: the shared sphere package and workspace/
 sys.path[:0] = [GROUP, REPO]
 

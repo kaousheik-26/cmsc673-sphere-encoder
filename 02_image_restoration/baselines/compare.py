@@ -22,8 +22,8 @@ writes metrics.csv (per image), summary.json and fig_<task>.png (heavy
 strength, 4 images) to <out>/.
 
 usage:
-    python 02_noise_removal/baselines/compare.py
-    python 02_noise_removal/baselines/compare.py --num_images 8 --out workspace/baselines/smoke   # quick check
+    python 02_image_restoration/baselines/compare.py
+    python 02_image_restoration/baselines/compare.py --num_images 8 --out workspace/baselines/smoke   # quick check
 """
 
 import argparse
@@ -38,7 +38,7 @@ from collections import defaultdict
 import numpy as np
 import torch
 
-GROUP = osp.dirname(osp.dirname(osp.abspath(__file__)))  # 02_noise_removal: sphere_ir, baselines, splat
+GROUP = osp.dirname(osp.dirname(osp.abspath(__file__)))  # 02_image_restoration: sphere_ir, baselines, splat
 REPO = osp.dirname(GROUP)  # repository root: the shared sphere package and workspace/
 sys.path[:0] = [GROUP, REPO]
 

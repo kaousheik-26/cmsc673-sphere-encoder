@@ -1,4 +1,4 @@
-# 02 · Noise removal and inverse problems with SE2
+# 02 · Image restoration and inverse problems with SE2
 
 Can the pretrained Sphere Encoder repair damaged images (blur, noise, haze, overexposure) by looping
 encode → add a little latent noise → decode, with or without a data-consistency anchor? And can the same one-step
@@ -16,9 +16,9 @@ latent fix remove Gaussian-splatting artifacts? The full user guide, results and
 ## Running
 
 ```bash
-python 02_noise_removal/inverse/serve.py              # results page at http://localhost:8000
-python 02_noise_removal/inverse/run_inverse.py --help # every script prints its options
-python -m pytest 02_noise_removal                     # unit tests (or: cd 02_noise_removal && python -m pytest)
+python 02_image_restoration/inverse/serve.py              # results page at http://localhost:8000
+python 02_image_restoration/inverse/run_inverse.py --help # every script prints its options
+python -m pytest 02_image_restoration                     # unit tests (or: cd 02_image_restoration && python -m pytest)
 ```
 
 Scripts find `sphere_ir` (this folder) and `sphere` / `workspace/` (repository root) from their own location, so they

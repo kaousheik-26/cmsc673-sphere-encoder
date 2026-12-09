@@ -24,7 +24,7 @@ check.csv (per image) to <out>/.
 runs in the `sphere` env.
 
 usage:
-    python 02_noise_removal/splat/latent_check.py
+    python 02_image_restoration/splat/latent_check.py
 """
 
 import argparse
@@ -38,7 +38,7 @@ import sys
 import numpy as np
 import torch
 
-GROUP = osp.dirname(osp.dirname(osp.abspath(__file__)))  # 02_noise_removal: sphere_ir, baselines, splat
+GROUP = osp.dirname(osp.dirname(osp.abspath(__file__)))  # 02_image_restoration: sphere_ir, baselines, splat
 REPO = osp.dirname(GROUP)  # repository root: the shared sphere package and workspace/
 sys.path[:0] = [GROUP, REPO]
 

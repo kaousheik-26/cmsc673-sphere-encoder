@@ -7,8 +7,8 @@ viewport. everything else, such as the figures, is served as is. the page is
 read on every request, so edits show on reload.
 
 usage:
-    python 02_noise_removal/inverse/serve.py              # http://localhost:8000
-    python 02_noise_removal/inverse/serve.py --port 8080
+    python 02_image_restoration/inverse/serve.py              # http://localhost:8000
+    python 02_image_restoration/inverse/serve.py --port 8080
 """
 
 import argparse

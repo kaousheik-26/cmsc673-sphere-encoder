@@ -6,11 +6,11 @@ gpu: the sphere encoder is replaced by FakeModel, a stand-in whose latent is
 the image itself, so encode then decode gives the input back exactly as far
 as float rounding allows.
 
-usage (from 02_noise_removal/, in the `sphere` env):
+usage (from 02_image_restoration/, in the `sphere` env):
     python -m pytest            # everything
     python -m pytest tests/test_degradations.py -q
 or from the repository root:
-    python -m pytest 02_noise_removal
+    python -m pytest 02_image_restoration
 """
 
 import math
@@ -22,10 +22,10 @@ from collections import Counter
 import pytest
 import torch
 
-GROUP = osp.dirname(osp.dirname(osp.abspath(__file__)))  # 02_noise_removal
+GROUP = osp.dirname(osp.dirname(osp.abspath(__file__)))  # 02_image_restoration
 REPO = osp.dirname(GROUP)  # repository root, home of the shared sphere package
 # the library and the packages (sphere_ir, baselines, splat) import from
-# 02_noise_removal/, sphere from the repo root. the inverse/ scripts are plain
+# 02_image_restoration/, sphere from the repo root. the inverse/ scripts are plain
 # files, imported by name
 for path in (REPO, GROUP, osp.join(GROUP, "inverse")):
     if path not in sys.path:

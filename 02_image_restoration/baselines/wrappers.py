@@ -8,7 +8,7 @@ a batch of [B, 3, H, W] images in [0, 1] and returning restored images in [0, 1]
     InstructIR  (Conde et al., ECCV 2024) told the damage in a sentence
 
 each wrapper loads its official code and weights from a clone of the
-authors' repository (see 02_noise_removal/inverse/README.md, Setup):
+authors' repository (see 02_image_restoration/inverse/README.md, Setup):
     <baselines_dir>/PromptIR      ckpt/model.ckpt
     <baselines_dir>/daclip-uir    pretrained/daclip_ViT-B-32.pt, universal-ir.pth
     <baselines_dir>/InstructIR    models/im_instructir-7d.pt, lm_instructir-7d.pt

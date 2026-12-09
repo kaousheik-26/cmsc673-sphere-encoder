@@ -18,7 +18,7 @@ writes to <dev_dir>/inverse/<job_dir>/<run_name>/:
 
 usage (single gpu, no torchrun):
     export HF_TOKEN_PATH=/path/to/hf/token  # dinov3 is a gated repo
-    python 02_noise_removal/inverse/run_inverse.py --tasks deblur --levels 4 --schedules 10x6 \
+    python 02_image_restoration/inverse/run_inverse.py --tasks deblur --levels 4 --schedules 10x6 \
         --mus 0 1000 --eval_steps 1 2 3 4 5 6 --run_name deblur_v2
 
 schedules are strings: "30" one pass at 30 deg, "10x20" twenty passes at
@@ -38,7 +38,7 @@ from collections import defaultdict
 import numpy as np
 import torch
 
-GROUP = osp.dirname(osp.dirname(osp.abspath(__file__)))  # 02_noise_removal: sphere_ir, baselines, splat
+GROUP = osp.dirname(osp.dirname(osp.abspath(__file__)))  # 02_image_restoration: sphere_ir, baselines, splat
 REPO = osp.dirname(GROUP)  # repository root: the shared sphere package and workspace/
 sys.path[:0] = [GROUP, REPO]
 

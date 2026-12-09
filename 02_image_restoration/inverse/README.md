@@ -21,7 +21,7 @@ Two versions of the loop are compared:
 
 For haze and overexposure we also report **undo, no model**: the known damage reversed by formula, with no model at all.
 
-For a page with these results, charts and figures (one tab per approach), run `python 02_noise_removal/inverse/serve.py` (from the repository root) and open http://localhost:8000.
+For a page with these results, charts and figures (one tab per approach), run `python 02_image_restoration/inverse/serve.py` (from the repository root) and open http://localhost:8000.
 
 ## The damage
 
@@ -269,7 +269,7 @@ pip install torch torchvision --index-url https://download.pytorch.org/whl/cu128
 pip install -r requirements.txt rich lpips torchmetrics pytest   # rich is missing from requirements.txt
 ```
 
-Data and weights go under `workspace/` at the repository root (not inside `02_noise_removal/`), which is gitignored:
+Data and weights go under `workspace/` at the repository root (not inside `02_image_restoration/`), which is gitignored:
 
 - **Checkpoint:** `workspace/experiments/sphere2-large-flowers-512px/` (`cfg.json` + `ckpt/ep1999.pth`), from [tomg-group-umd/sphere2](https://huggingface.co/tomg-group-umd/sphere2).
 - **Flowers-102:**
@@ -280,73 +280,73 @@ Data and weights go under `workspace/` at the repository root (not inside `02_no
   ```bash
   export HF_TOKEN_PATH=/path/to/your/hf/token
   ```
-- **Baselines** (only for `02_noise_removal/baselines/compare.py`), each cloned into `workspace/baselines/`:
+- **Baselines** (only for `02_image_restoration/baselines/compare.py`), each cloned into `workspace/baselines/`:
   - [PromptIR](https://github.com/va1shn9v/PromptIR), with `model.ckpt` from its v1.0 release in `ckpt/`
   - [DA-CLIP](https://github.com/Algolzw/daclip-uir), with `daclip_ViT-B-32.pt` and `universal-ir.pth` from [weblzw/daclip-uir-ViT-B-32-irsde](https://huggingface.co/weblzw/daclip-uir-ViT-B-32-irsde) in `pretrained/`, plus `pip install opencv-python-headless ftfy regex ema_pytorch`
   - [InstructIR](https://github.com/mv-lab/InstructIR), with `im_instructir-7d.pt` and `lm_instructir-7d.pt` from [marcosv/InstructIR](https://huggingface.co/marcosv/InstructIR) in `models/`
-- **Gaussian-splat check** (only for `02_noise_removal/splat/`):
+- **Gaussian-splat check** (only for `02_image_restoration/splat/`):
   - the `sphere2-large-imagenet-512px` checkpoint in `workspace/experiments/`
   - [mip-NeRF 360](https://jonbarron.info/mipnerf360/) (`360_v2.zip` and `360_extra_scenes.zip`) unpacked into `workspace/datasets/mipnerf360/`, one folder per scene
   - a separate env for training the splats: `conda create -n gsplat python=3.10`, then torch 2.4 (cu124), `gsplat==1.5.3` and `imageio`
 
 ## Tests
 
-The unit tests cover every module of `sphere_ir/` and every script with logic of its own, one test file each in `02_noise_removal/tests/`. They run on the CPU in under a minute with no checkpoint, dataset or GPU: the Sphere Encoder is replaced by a tiny stand-in (`FakeModel` in `tests/conftest.py`) whose latent is the image itself.
+The unit tests cover every module of `sphere_ir/` and every script with logic of its own, one test file each in `02_image_restoration/tests/`. They run on the CPU in under a minute with no checkpoint, dataset or GPU: the Sphere Encoder is replaced by a tiny stand-in (`FakeModel` in `tests/conftest.py`) whose latent is the image itself.
 
 ```bash
-cd 02_noise_removal                  # in the sphere env
+cd 02_image_restoration                  # in the sphere env
 python -m pytest
 python -m pytest tests/test_degradations.py -q
-# or, from the repository root: python -m pytest 02_noise_removal
+# or, from the repository root: python -m pytest 02_image_restoration
 ```
 
-`02_noise_removal/tests/test_train_sparse.py` needs `gsplat`, so it is skipped in the sphere env. Run it in the gsplat env (with pytest installed there).
+`02_image_restoration/tests/test_train_sparse.py` needs `gsplat`, so it is skipped in the sphere env. Run it in the gsplat env (with pytest installed there).
 
 ## Reproducing
 
 Each command runs on one GPU, from the repository root. The analysis takes a few minutes per task, and a figure about 30 seconds.
 
 ```bash
-A="python 02_noise_removal/inverse/run_inverse.py --split val --num_images 32 --num_grid 0"
+A="python 02_image_restoration/inverse/run_inverse.py --split val --num_images 32 --num_grid 0"
 $A --tasks deblur --levels 2 4 6 8 12 --mus 0 25 1000 --schedules 10x6 --eval_steps 1 2 3 4 5 6 --run_name analysis/deblur
 $A --tasks denoise --levels 0.1 0.2 0.3 0.4 0.5 --mus 0 0.05 --schedules 10x5 --eval_steps 1 2 3 4 5 --run_name analysis/denoise
 $A --tasks dehaze --haze_map patchy --meas_noise 0.02 --levels 0.5 0.3 0.2 0.1 --mus 0 5 25 --schedules 10x5 --eval_steps 1 2 3 4 5 --run_name analysis/dehaze
 $A --tasks overexpose --meas_noise 0.01 --levels 1.5 2 3 4 --mus 0 10 --schedules 10x5 --eval_steps 1 2 3 4 5 --run_name analysis/overexpose
 
 # averages over the 10 figure images (batch size 10 draws the same noise as the figure)
-V="python 02_noise_removal/inverse/run_inverse.py --split val --num_images 10 --batch_size 10 --num_grid 0"
+V="python 02_image_restoration/inverse/run_inverse.py --split val --num_images 10 --batch_size 10 --num_grid 0"
 $V --tasks deblur --levels 12 --mus 0 1000 --schedules 10x5 --eval_steps 1 3 5 --run_name strong10/deblur_12
 $V --tasks denoise --levels 0.5 --mus 0 0.05 --schedules 10x3 --eval_steps 1 2 3 --run_name strong10/denoise_0.5
 $V --tasks dehaze --haze_map patchy --meas_noise 0.02 --levels 0.1 --mus 0 25 --schedules 10x5 --eval_steps 1 3 5 --run_name haze/val10_undo
 $V --tasks overexpose --meas_noise 0.01 --levels 4 --mus 0 10 --schedules 10x5 --eval_steps 1 3 5 --run_name exposure/over_val10
 
 # figures (defaults match the ones above)
-for t in deblur denoise dehaze overexpose; do python 02_noise_removal/inverse/make_figure.py --task $t; done
+for t in deblur denoise dehaze overexpose; do python 02_image_restoration/inverse/make_figure.py --task $t; done
 
 # one-step latent fix: numbers and figure (writes to <workspace>/inverse/<checkpoint>/latent/)
-python 02_noise_removal/inverse/shift_direct.py
+python 02_image_restoration/inverse/shift_direct.py
 # the same at random strengths (per-image csv, summary json, a figure per damage type)
-python 02_noise_removal/inverse/shift_random.py
+python 02_image_restoration/inverse/shift_random.py
 # its direction from 64 up to all 7,169 training images
-python 02_noise_removal/inverse/shift_random_ntrain.py
+python 02_image_restoration/inverse/shift_random_ntrain.py
 
 # how each damage moves the latent, and the direction inside the loop
-python 02_noise_removal/inverse/latent_analysis.py
-python 02_noise_removal/inverse/latent_shift.py
-for t in deblur denoise dehaze overexpose; do python 02_noise_removal/inverse/shift_figure.py --task $t; done
+python 02_image_restoration/inverse/latent_analysis.py
+python 02_image_restoration/inverse/latent_shift.py
+for t in deblur denoise dehaze overexpose; do python 02_image_restoration/inverse/shift_figure.py --task $t; done
 
 # comparison with baselines at 256px (needs the flowers 256px checkpoint in
 # workspace/experiments/sphere2-large-flowers-256px/ and the baseline repos, see Setup)
-python 02_noise_removal/baselines/compare.py
+python 02_image_restoration/baselines/compare.py
 
 # gaussian-splat check: train in the gsplat env, then check in the sphere env
 for s in bicycle bonsai counter flowers garden kitchen room stump treehill; do
-  for v in 6 12 all; do python 02_noise_removal/splat/train_sparse.py --scene $s --views $v; done
+  for v in 6 12 all; do python 02_image_restoration/splat/train_sparse.py --scene $s --views $v; done
 done
-python 02_noise_removal/splat/latent_check.py
+python 02_image_restoration/splat/latent_check.py
 
 # tables above + the data blocks of index.html
-python 02_noise_removal/inverse/summarize.py
+python 02_image_restoration/inverse/summarize.py
 ```
 
 `run_inverse.py` writes `summary.md`, `summary.csv` and `metrics.csv` (per image) to `workspace/inverse/<checkpoint>/<run_name>/`. A schedule string sets the latent noise angle of each pass: `"10x6"` is 6 passes at 10°, `"60-15x4"` is 4 passes going from 60° down to 15°. `--mus 0` is the plain loop. Without `--levels`, each task runs at its own analysis strengths (the ones in the tables above).
@@ -355,7 +355,7 @@ python 02_noise_removal/inverse/summarize.py
 
 ## Project layout
 
-Everything here lives in `02_noise_removal/` (paths in the table are relative to it); the shared `sphere/` package and `workspace/` stay at the repository root. Shared code lives in a small library, `sphere_ir/`. The scripts only parse arguments, run an experiment and save its results, and none imports another script. A new damage type needs an entry in `sphere_ir/tasks.py` and its operator in `sphere_ir/degradations.py`, and every script picks it up.
+Everything here lives in `02_image_restoration/` (paths in the table are relative to it); the shared `sphere/` package and `workspace/` stay at the repository root. Shared code lives in a small library, `sphere_ir/`. The scripts only parse arguments, run an experiment and save its results, and none imports another script. A new damage type needs an entry in `sphere_ir/tasks.py` and its operator in `sphere_ir/degradations.py`, and every script picks it up.
 
 | File | What it does |
 | --- | --- |

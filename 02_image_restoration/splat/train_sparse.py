@@ -15,7 +15,7 @@ writes, under <out>/<scene>/<views>/:
 runs in the `gsplat` env (torch 2.4, gsplat 1.5.3), on one gpu.
 
 usage:
-    python 02_noise_removal/splat/train_sparse.py --scene garden --views 6
+    python 02_image_restoration/splat/train_sparse.py --scene garden --views 6
 """
 
 import argparse
@@ -32,7 +32,7 @@ import torch
 from gsplat import rasterization
 from gsplat.strategy import DefaultStrategy
 
-GROUP = osp.dirname(osp.dirname(osp.abspath(__file__)))  # 02_noise_removal: sphere_ir, baselines, splat
+GROUP = osp.dirname(osp.dirname(osp.abspath(__file__)))  # 02_image_restoration: sphere_ir, baselines, splat
 REPO = osp.dirname(GROUP)  # repository root: the shared sphere package and workspace/
 sys.path[:0] = [GROUP, REPO]
 

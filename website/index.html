@@ -4,14 +4,14 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>What can the Sphere Encoder 2 latent do? — CMSC673 capstone</title>
-<meta name="description" content="Four studies of what a pretrained Sphere Encoder 2 latent can do beyond generating images: intrinsic properties, noise removal, 3D, and audio-visual generation.">
+<meta name="description" content="Four studies of what a pretrained Sphere Encoder 2 latent can do beyond generating images: intrinsic properties, image restoration, 3D, and audio-visual generation.">
 <link rel="stylesheet" href="assets/site.css">
 </head>
 <body>
 <header class="topbar"><div class="in">
   <a class="brand" href="index.html">Sphere Encoder 2 · CMSC673</a>
   <a class="nav" href="projects/01-intrinsic.html">01 Intrinsic</a>
-  <a class="nav" href="projects/02-noise-removal.html">02 Noise removal</a>
+  <a class="nav" href="projects/02-image-restoration.html">02 Image restoration</a>
   <a class="nav" href="projects/03-3d-visualization.html">03 3D</a>
   <a class="nav" href="projects/04-audio-visual.html">04 Audio-visual</a>
   <a class="nav" href="https://github.com/kaousheik-26/cmsc673-sphere-encoder">GitHub</a>
@@ -38,9 +38,9 @@
         <div class="thumb" style="background-image:url('01_intrinsic/experiments/intrinsics/assets/depth-unseen-categories/geodesic_unseen_overview.png');background-position:center top"></div>
         <div class="body"><div class="num">01</div><h3>Intrinsic properties</h3><p>One learned move in the latent makes the frozen decoder draw approximate depth maps and sky masks, but not good normals or full segmentation. Image latents sit in a narrow shared cone, and A → B → A class edits keep most of an image's content.</p></div>
       </a>
-      <a class="card" href="projects/02-noise-removal.html">
-        <div class="thumb" style="background-image:url('02_noise_removal/inverse/figures/direct_fix.jpg');background-position:left top"></div>
-        <div class="body"><div class="num">02</div><h3>Noise removal</h3><p>With no restoration training, the pretrained encoder repairs blurred, noisy, hazy and overexposed photos, by an anchored encode → noise → decode loop or a one-step latent fix. The same fix does not remove Gaussian-splat artifacts.</p></div>
+      <a class="card" href="projects/02-image-restoration.html">
+        <div class="thumb" style="background-image:url('02_image_restoration/inverse/figures/direct_fix.jpg');background-position:left top"></div>
+        <div class="body"><div class="num">02</div><h3>Image restoration</h3><p>With no restoration training, the pretrained encoder repairs blurred, noisy, hazy and overexposed photos, by an anchored encode → noise → decode loop or a one-step latent fix. The same fix does not remove Gaussian-splat artifacts.</p></div>
       </a>
       <a class="card" href="projects/03-3d-visualization.html">
         <div class="thumb" style="background-image:url('03_3d_visualization/se3d/results/one_image_to_3d/best20/05_Mens_Gold_Cup_ASV_Dress_Casual_Venetian_in_Dark_Brown_Leather.png');background-position:center"></div>
@@ -68,7 +68,7 @@
     <div class="tablewrap"><table>
       <tr><th>Folder</th><th>Contents</th></tr>
       <tr><td><a href="https://github.com/kaousheik-26/cmsc673-sphere-encoder/tree/main/01_intrinsic"><code>01_intrinsic/</code></a></td><td>depth, normals and segmentation probes; latent bias; class round-trip probe</td></tr>
-      <tr><td><a href="https://github.com/kaousheik-26/cmsc673-sphere-encoder/tree/main/02_noise_removal"><code>02_noise_removal/</code></a></td><td><code>sphere_ir</code> library, restoration experiments, baselines, Gaussian-splatting fix, tests</td></tr>
+      <tr><td><a href="https://github.com/kaousheik-26/cmsc673-sphere-encoder/tree/main/02_image_restoration"><code>02_image_restoration/</code></a></td><td><code>sphere_ir</code> library, restoration experiments, baselines, Gaussian-splatting fix, tests</td></tr>
       <tr><td><a href="https://github.com/kaousheik-26/cmsc673-sphere-encoder/tree/main/03_3d_visualization"><code>03_3d_visualization/</code></a></td><td><code>se3d</code> package: image → 3D, two-view scenes, text → 3D</td></tr>
       <tr><td><a href="https://github.com/kaousheik-26/cmsc673-sphere-encoder/tree/main/04_audio_visual_generation"><code>04_audio_visual_generation/</code></a></td><td><code>audio_text</code>: text → audio, images that sound</td></tr>
       <tr><td><code>sphere/</code>, <code>train.py</code>, <code>sample.py</code>, …</td><td>shared Sphere Encoder 2 code</td></tr>

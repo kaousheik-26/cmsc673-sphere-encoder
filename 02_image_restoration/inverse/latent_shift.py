@@ -18,7 +18,7 @@ for each damage type and strength:
 writes shift_summary.json to <dev_dir>/inverse/<job_dir>/latent/.
 
 usage:
-    python 02_noise_removal/inverse/latent_shift.py
+    python 02_image_restoration/inverse/latent_shift.py
 """
 
 import argparse
@@ -29,7 +29,7 @@ import sys
 
 import torch
 
-GROUP = osp.dirname(osp.dirname(osp.abspath(__file__)))  # 02_noise_removal: sphere_ir, baselines, splat
+GROUP = osp.dirname(osp.dirname(osp.abspath(__file__)))  # 02_image_restoration: sphere_ir, baselines, splat
 REPO = osp.dirname(GROUP)  # repository root: the shared sphere package and workspace/
 sys.path[:0] = [GROUP, REPO]
 

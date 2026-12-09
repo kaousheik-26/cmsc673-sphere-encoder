@@ -14,7 +14,7 @@ all training images, the --best validation images per damage type whose
 lpips drops most against no fix) to <dev_dir>/inverse/<job_dir>/latent/.
 
 usage:
-    python 02_noise_removal/inverse/shift_random_ntrain.py
+    python 02_image_restoration/inverse/shift_random_ntrain.py
 """
 
 import argparse
@@ -25,7 +25,7 @@ import sys
 import torch
 import torch.nn.functional as F
 
-GROUP = osp.dirname(osp.dirname(osp.abspath(__file__)))  # 02_noise_removal: sphere_ir, baselines, splat
+GROUP = osp.dirname(osp.dirname(osp.abspath(__file__)))  # 02_image_restoration: sphere_ir, baselines, splat
 REPO = osp.dirname(GROUP)  # repository root: the shared sphere package and workspace/
 sys.path[:0] = [GROUP, REPO]
 

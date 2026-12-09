@@ -13,12 +13,12 @@ splat/. each module does one job, and none imports an experiment script:
     metrics        psnr, ssim and lpips against the clean image
     figures        labeled comparison figures and image grids
 
-sphere_ir lives in 02_noise_removal/ and imports the shared sphere package
+sphere_ir lives in 02_image_restoration/ and imports the shared sphere package
 from the repository root, so both go on sys.path.
 
-usage (from a script in a subfolder of 02_noise_removal/):
+usage (from a script in a subfolder of 02_image_restoration/):
     import os.path as osp, sys
-    GROUP = osp.dirname(osp.dirname(osp.abspath(__file__)))  # 02_noise_removal
+    GROUP = osp.dirname(osp.dirname(osp.abspath(__file__)))  # 02_image_restoration
     sys.path[:0] = [GROUP, osp.dirname(GROUP)]               # + repository root
     from sphere_ir import degradations, model, restoration
 """

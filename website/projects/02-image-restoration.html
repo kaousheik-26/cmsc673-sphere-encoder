@@ -3,30 +3,30 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>02 · Noise removal — Sphere Encoder 2 capstone</title>
+<title>02 · Image restoration — Sphere Encoder 2 capstone</title>
 <link rel="stylesheet" href="../assets/site.css">
 </head>
 <body class="p2">
 <header class="topbar"><div class="in">
   <a class="brand" href="../index.html">Sphere Encoder 2 · CMSC673</a>
   <a class="nav" href="01-intrinsic.html">01 Intrinsic</a>
-  <a class="nav on" href="02-noise-removal.html">02 Noise removal</a>
+  <a class="nav on" href="02-image-restoration.html">02 Image restoration</a>
   <a class="nav" href="03-3d-visualization.html">03 3D</a>
   <a class="nav" href="04-audio-visual.html">04 Audio-visual</a>
   <a class="nav" href="https://github.com/kaousheik-26/cmsc673-sphere-encoder">GitHub</a>
 </div></header>
 <main>
   <div class="hero">
-    <div class="kicker">02 · Noise removal</div>
+    <div class="kicker">02 · Image restoration</div>
     <h1>Can a pretrained Sphere Encoder repair blurred, noisy, hazy or overexposed images?</h1>
     <p class="lead">Yes, without any restoration training. Looping <em>encode → add a little latent noise → decode</em>, with a data-consistency
       “anchor” for damage that hides information in a known way (blur, haze, clipping), beats the damaged input at every strength we tested.
       A one-step fix that subtracts an average “damage direction” in latent space is the best method we have for noise and overexposure.
       The same trick does <strong>not</strong> clean up Gaussian-splatting artifacts with the available checkpoint.</p>
     <div class="btns">
-      <a class="btn solid" href="../02_noise_removal/inverse/index.html">Full interactive results page</a>
-      <a class="btn" href="https://github.com/kaousheik-26/cmsc673-sphere-encoder/blob/main/02_noise_removal/inverse/README.md">User guide &amp; all tables (README)</a>
-      <a class="btn" href="https://github.com/kaousheik-26/cmsc673-sphere-encoder/tree/main/02_noise_removal">Code</a>
+      <a class="btn solid" href="../02_image_restoration/inverse/index.html">Full interactive results page</a>
+      <a class="btn" href="https://github.com/kaousheik-26/cmsc673-sphere-encoder/blob/main/02_image_restoration/inverse/README.md">User guide &amp; all tables (README)</a>
+      <a class="btn" href="https://github.com/kaousheik-26/cmsc673-sphere-encoder/tree/main/02_image_restoration">Code</a>
     </div>
   </div>
 
@@ -79,7 +79,7 @@
       <li><strong>Limits.</strong> All gains shrink as damage grows. Clipped colors can’t be recovered by the loop: a blown-out pink flower comes back white.</li>
     </ul>
     <figure>
-      <img loading="lazy" src="../02_noise_removal/inverse/figures/deblur_12.jpg" alt="Blur 12px: clean, damaged, no-anchor loop and anchored loop on 10 validation flowers">
+      <img loading="lazy" src="../02_image_restoration/inverse/figures/deblur_12.jpg" alt="Blur 12px: clean, damaged, no-anchor loop and anchored loop on 10 validation flowers">
       <figcaption>Blur 12px, the heaviest setting. Compare the no-anchor columns (sharp but a different flower) with the anchored loop, which keeps the input’s shapes and colors. Each tile is labeled with its PSNR / LPIPS.</figcaption>
     </figure>
   </section>
@@ -102,11 +102,11 @@
       <li><strong>Unknown strength is fine.</strong> A direction averaged over random strengths gets almost all of the benefit of an oracle direction built at each image’s true strength. Building it from all 7,169 training images instead of 64 changes nothing (within 0.03 dB and 0.002 LPIPS): the limit is the method, not the estimate.</li>
     </ul>
     <figure>
-      <img loading="lazy" src="../02_noise_removal/inverse/figures/direct_fix.jpg" alt="One-step latent fix on blur, noise, haze and overexposure">
+      <img loading="lazy" src="../02_image_restoration/inverse/figures/direct_fix.jpg" alt="One-step latent fix on blur, noise, haze and overexposure">
       <figcaption>Encode, subtract the damage direction once, decode. Look at the “Too bright ×4” columns: the flowers’ colors come back from almost pure white. In the blur columns the result is sharp but drifts from the original.</figcaption>
     </figure>
     <figure>
-      <img loading="lazy" src="../02_noise_removal/inverse/figures/random_deblur.jpg" alt="One-step fix for blur at random, unknown strengths">
+      <img loading="lazy" src="../02_image_restoration/inverse/figures/random_deblur.jpg" alt="One-step fix for blur at random, unknown strengths">
       <figcaption>Blur at random, unknown strengths (2 to 12px). Blur is the one damage where the choice of direction matters: the heaviest-strength direction oversharpens mild blur, the random-strength direction does not.</figcaption>
     </figure>
   </section>
@@ -141,11 +141,11 @@
     </ul>
     <div class="grid2">
       <figure>
-        <img loading="lazy" src="../02_noise_removal/inverse/figures/baselines_overexpose.jpg" alt="Too bright x4: ours versus PromptIR, DA-CLIP and InstructIR">
+        <img loading="lazy" src="../02_image_restoration/inverse/figures/baselines_overexpose.jpg" alt="Too bright x4: ours versus PromptIR, DA-CLIP and InstructIR">
         <figcaption>Too bright ×4. The three baselines leave the image blown out; both of our methods bring back plausible colors (the anchored loop can leave magenta streaks where only some channels clipped).</figcaption>
       </figure>
       <figure>
-        <img loading="lazy" src="../02_noise_removal/inverse/figures/baselines_denoise.jpg" alt="Noise std 0.5: ours versus PromptIR, DA-CLIP and InstructIR">
+        <img loading="lazy" src="../02_image_restoration/inverse/figures/baselines_denoise.jpg" alt="Noise std 0.5: ours versus PromptIR, DA-CLIP and InstructIR">
         <figcaption>Noise std 0.5, beyond the baselines’ training range. Compare how much grain each method leaves and how much detail it invents.</figcaption>
       </figure>
     </div>
@@ -170,19 +170,19 @@
   <section id="run">
     <h2>How to run</h2>
     <p>From the repository root, after the setup in the README (checkpoint and Flowers-102 under <code>workspace/</code>, gated DINOv3 access):</p>
-<pre><code>python 02_noise_removal/inverse/serve.py              # results page at http://localhost:8000
-python 02_noise_removal/inverse/run_inverse.py --help # every script prints its options
-python 02_noise_removal/inverse/shift_direct.py       # one-step latent fix
-python 02_noise_removal/baselines/compare.py          # comparison with baselines (256px)
-python -m pytest 02_noise_removal                     # unit tests (CPU only, no checkpoint)</code></pre>
+<pre><code>python 02_image_restoration/inverse/serve.py              # results page at http://localhost:8000
+python 02_image_restoration/inverse/run_inverse.py --help # every script prints its options
+python 02_image_restoration/inverse/shift_direct.py       # one-step latent fix
+python 02_image_restoration/baselines/compare.py          # comparison with baselines (256px)
+python -m pytest 02_image_restoration                     # unit tests (CPU only, no checkpoint)</code></pre>
     <h3>Detailed documentation</h3>
     <ul class="tight">
-      <li><a href="https://github.com/kaousheik-26/cmsc673-sphere-encoder/blob/main/02_noise_removal/README.md">02_noise_removal/README.md</a> — folder overview</li>
-      <li><a href="https://github.com/kaousheik-26/cmsc673-sphere-encoder/blob/main/02_noise_removal/inverse/README.md">inverse/README.md</a> — full user guide: every table, setup, exact reproduction commands, project layout</li>
-      <li><a href="../02_noise_removal/inverse/index.html">inverse/index.html</a> — results page with charts and a tab per approach</li>
+      <li><a href="https://github.com/kaousheik-26/cmsc673-sphere-encoder/blob/main/02_image_restoration/README.md">02_image_restoration/README.md</a> — folder overview</li>
+      <li><a href="https://github.com/kaousheik-26/cmsc673-sphere-encoder/blob/main/02_image_restoration/inverse/README.md">inverse/README.md</a> — full user guide: every table, setup, exact reproduction commands, project layout</li>
+      <li><a href="../02_image_restoration/inverse/index.html">inverse/index.html</a> — results page with charts and a tab per approach</li>
     </ul>
   </section>
 </main>
-<footer><div class="in">Code: <a href="https://github.com/kaousheik-26/cmsc673-sphere-encoder/tree/main/02_noise_removal">02_noise_removal/</a> on GitHub.</div></footer>
+<footer><div class="in">Code: <a href="https://github.com/kaousheik-26/cmsc673-sphere-encoder/tree/main/02_image_restoration">02_image_restoration/</a> on GitHub.</div></footer>
 </body>
 </html>
