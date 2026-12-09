@@ -18,7 +18,7 @@ from spherevideo.baselines import geo_deg
 from spherevideo.predict import log_map
 
 OVERFIT = "/mnt/data1tb/aryan/misc/sphere/ak/meta/overfit25_whole.json"
-KINDS = ("framenet_pf", "frameflow_pf", "framenet_ar", "frameflow_ar")
+KINDS = ("framenet_pf", "frameflow_pf", "framenet_ar", "frameflow_ar", "frameflow_car")
 
 
 def detect(ck):
@@ -44,6 +44,10 @@ def build(kind, ck, dev):
     elif kind == "frameflow_pf":
         from spherevideo.frameflow_pf import FrameFlowPF
         net = FrameFlowPF(s_k, width=ra["width"], depth=ra["depth"], heads=ra["heads"], head_init=ra.get("head_init", "normal"))
+    elif kind == "frameflow_car":
+        from spherevideo.frameflow_car import FrameFlowCAR
+        net = FrameFlowCAR(s_k, C=ra["C"], n_ctx=ra["n_ctx"], width=ra["width"], depth=ra["depth"], heads=ra["heads"],
+                           head_init=ra.get("head_init", "normal"))
     elif kind == "framenet_ar":
         from spherevideo.framenet_ar import FrameNetAR
         arch = ck.get("arch") or {"width": ra["width"], "depth": ra["depth"], "heads": ra["heads"],
@@ -88,6 +92,24 @@ def make_generator(kind, ck, net, seed, dev):
                 zh, _ = net.sample(z0[b][None].expand(T, *z0.shape[1:]).contiguous(), kT, noise(z0[b], ids[b]), chunk=chunk, **kw)
                 out.append(zh.float())
             return torch.stack(out)
+        return gen
+    if kind == "frameflow_car":  # same fixed per-(window, seed) noise as car_rollout in train_ak_car_flow.py
+        import math
+        kw = ck.get("sampler") or dict(steps=ra["sample_steps"], guidance=ra["guidance"], grid_power=ra["grid_power"], method=ra["sampler"])
+        es, rho, sigma = int(ra.get("eval_seed", 0)), float(ra["rho"]), float(ra.get("sigma", 1.0))
+        c_own = math.sqrt(max(0.0, 1 - rho ** 2))
+
+        def gen(z0, ids):
+            gens = [torch.Generator(device=dev).manual_seed(((es * 1009 + int(seed)) * 1_000_003 + int(w)) % (2**63 - 1)) for w in ids]
+            shp = tuple(z0.shape[1:])
+            draw = lambda n: torch.stack([torch.randn((n, *shp), device=dev, generator=g) for g in gens])
+            shared = draw(1) if ra.get("rho_clip", 1) else None
+
+            def nf(j, a):
+                own = draw(net.C)
+                sh = shared if shared is not None else draw(1)
+                return sigma * net.tan(a, rho * sh + c_own * own)
+            return net.rollout(z0.float(), T, nf, sig=float(ra.get("ctx_sig_eval", 0.0)), **kw).float()
         return gen
     es = int(ra.get("eval_seed", 0))
 

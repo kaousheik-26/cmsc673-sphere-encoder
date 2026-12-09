@@ -133,6 +133,7 @@ p.add_argument("--shape_parts", default="1,0,0", help="relative weights of (pair
 # optimisation
 p.add_argument("--batch_size", type=int, default=4, help="windows per GPU per micro-step (x K frames)")
 p.add_argument("--grad_accum", type=int, default=1)
+p.add_argument("--accum_sync", type=int, default=0, help="all-reduce on every grad-accum micro-step (needed with --static_graph 1, which cannot use no_sync)")
 p.add_argument("--lr", type=float, default=1e-4, help="body")
 p.add_argument("--lr_head", type=float, default=1e-3)
 p.add_argument("--lr_dec", type=float, default=1e-5)
@@ -961,7 +962,7 @@ def main():
         zk = zk.to(dev, non_blocking=True).float()
         fr = fr.to(dev, non_blocking=True)
         ks = ks.to(dev, non_blocking=True)
-        with (model.no_sync() if world > 1 and not sync else nullcontext()):
+        with (model.no_sync() if world > 1 and not sync and not args.accum_sync else nullcontext()):
             tot, parts = model(z0, zk, fr, ks)
             (tot / args.grad_accum).backward()
         return parts.float().cpu().numpy(), tdata
