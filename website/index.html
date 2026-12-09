@@ -146,13 +146,6 @@
         <figcaption>Separate linear probe (no decoder edit), columns: RGB input, teacher segmentation, probe prediction. Coarse regions are recovered, which shows that the latent contains semantic information.</figcaption>
       </figure>
     </div>
-    <div class="btns">
-      <a class="btn" href="https://github.com/kaousheik-26/cmsc673-sphere-encoder/blob/main/01_intrinsic/experiments/intrinsics/README.md">Intrinsics README</a>
-      <a class="btn" href="https://github.com/kaousheik-26/cmsc673-sphere-encoder/blob/main/01_intrinsic/experiments/intrinsics/FINAL_REPORT.md">Original report</a>
-      <a class="btn" href="https://github.com/kaousheik-26/cmsc673-sphere-encoder/blob/main/01_intrinsic/experiments/followup/FOLLOWUP_FINDINGS.md">Follow-up findings</a>
-      <a class="btn" href="https://github.com/kaousheik-26/cmsc673-sphere-encoder/blob/main/01_intrinsic/experiments/followup/FOLLOWUP_METRICS.csv">Metrics CSV</a>
-      <a class="btn" href="https://github.com/kaousheik-26/cmsc673-sphere-encoder/blob/main/01_intrinsic/experiments/intrinsics/assets/README.md">All 20 figures</a>
-    </div>
   </div><div class="sub">
     <h3 id="p1-bias">Is there a systematic bias in the spherical latent space?</h3>
     <p>SE2 projects the encoder output onto the sphere without first subtracting its mean. If all encoder outputs share a common component, every image latent lands in a narrow cone around one direction. We encoded 49 diverse animal images (98,304-dimensional latents) and compared them with the model's own sampling prior, which is close to isotropic (equally spread in all directions).</p>
@@ -188,13 +181,6 @@
       <img loading="lazy" src="01_intrinsic/latent_bias/prior_roundtrip_fix/figures/tier6_learned_mask_lion.png" alt="Tier 6 learned latent-masking on a lion">
       <figcaption>Tier 6 on a held-out lion. Panel 3 is the base model's round trip, which drifts to a new scene. The Tier-6 results keep the original rock and grass and return a lion. The last panel is the gate the model predicted from the latent, with no mask given at inference.</figcaption>
     </figure>
-    <div class="btns">
-      <a class="btn solid" href="01_intrinsic/latent_bias/dashboard/index.html">Open the interactive dashboard</a>
-      <a class="btn" href="https://github.com/kaousheik-26/cmsc673-sphere-encoder/blob/main/01_intrinsic/latent_bias/README.md">Latent-bias README</a>
-      <a class="btn" href="https://github.com/kaousheik-26/cmsc673-sphere-encoder/blob/main/01_intrinsic/latent_bias/experiments/README.md">Follow-up experiments</a>
-      <a class="btn" href="https://github.com/kaousheik-26/cmsc673-sphere-encoder/blob/main/01_intrinsic/latent_bias/prior_roundtrip_fix/README.md">Round-trip fix README</a>
-      <a class="btn" href="https://github.com/kaousheik-26/cmsc673-sphere-encoder/blob/main/01_intrinsic/latent_bias/metrics/bias_stats.json">bias_stats.json</a>
-    </div>
   </div><div class="sub">
     <h3 id="p1-roundtrip">Does the content code survive an A&rarr;B&rarr;A class round trip?</h3>
     <p>The SE2 encoder ignores class labels, so <code>z = enc(x)</code> is a content code (identity, pose, background). An edit encodes <code>x</code>, rotates it toward noise by <code>edit_angle</code>, and decodes it conditioned on a target class. We edit each of 10 real animal photos to a different class B and then back to A. We compare the latent with the original using cosine similarity, and the pixels using PSNR. A single direct edit to A serves as the reference.</p>
@@ -223,10 +209,6 @@
         <figcaption>Lion &rarr; panda &rarr; lion. Columns as on the left. The rocks carry through both edits and a lion comes back, but its pose and background still differ from the input. That remaining drift is what the fixes in Section 2 address.</figcaption>
       </figure>
     </div>
-    <div class="btns">
-      <a class="btn" href="https://github.com/kaousheik-26/cmsc673-sphere-encoder/blob/main/01_intrinsic/roundtrip_prior/README.md">Round-trip README</a>
-      <a class="btn" href="https://github.com/kaousheik-26/cmsc673-sphere-encoder/tree/main/01_intrinsic/roundtrip_prior/metrics">Per-angle metrics (JSON)</a>
-    </div>
   </div>
   <details class="howto"><summary>How to run and detailed documentation</summary>
     <h4>How to run</h4>
@@ -249,6 +231,21 @@ PYTHONPATH=$PWD python 01_intrinsic/roundtrip_prior/roundtrip_prior.py \
     --out_dir workspace/roundtrip/out_a85_s4 \
     --forward_steps 4 --edit_angle 85 --dino_act silu</code></pre>
     <p class="small muted">See the <a href="https://github.com/kaousheik-26/cmsc673-sphere-encoder/blob/main/01_intrinsic/README.md">01_intrinsic README</a> for the full list of entry points and the external data the 66-run follow-up needs.</p>
+
+    <h4>Detailed documentation</h4>
+    <div class="btns">
+      <a class="btn" href="https://github.com/kaousheik-26/cmsc673-sphere-encoder/blob/main/01_intrinsic/experiments/intrinsics/README.md">Intrinsics README</a>
+      <a class="btn" href="https://github.com/kaousheik-26/cmsc673-sphere-encoder/blob/main/01_intrinsic/experiments/intrinsics/FINAL_REPORT.md">Original report</a>
+      <a class="btn" href="https://github.com/kaousheik-26/cmsc673-sphere-encoder/blob/main/01_intrinsic/experiments/followup/FOLLOWUP_FINDINGS.md">Follow-up findings</a>
+      <a class="btn" href="https://github.com/kaousheik-26/cmsc673-sphere-encoder/blob/main/01_intrinsic/experiments/followup/FOLLOWUP_METRICS.csv">Metrics CSV</a>
+      <a class="btn" href="https://github.com/kaousheik-26/cmsc673-sphere-encoder/blob/main/01_intrinsic/experiments/intrinsics/assets/README.md">All 20 figures</a>
+      <a class="btn" href="https://github.com/kaousheik-26/cmsc673-sphere-encoder/blob/main/01_intrinsic/latent_bias/README.md">Latent-bias README</a>
+      <a class="btn" href="https://github.com/kaousheik-26/cmsc673-sphere-encoder/blob/main/01_intrinsic/latent_bias/experiments/README.md">Follow-up experiments</a>
+      <a class="btn" href="https://github.com/kaousheik-26/cmsc673-sphere-encoder/blob/main/01_intrinsic/latent_bias/prior_roundtrip_fix/README.md">Round-trip fix README</a>
+      <a class="btn" href="https://github.com/kaousheik-26/cmsc673-sphere-encoder/blob/main/01_intrinsic/latent_bias/metrics/bias_stats.json">bias_stats.json</a>
+      <a class="btn" href="https://github.com/kaousheik-26/cmsc673-sphere-encoder/blob/main/01_intrinsic/roundtrip_prior/README.md">Round-trip README</a>
+      <a class="btn" href="https://github.com/kaousheik-26/cmsc673-sphere-encoder/tree/main/01_intrinsic/roundtrip_prior/metrics">Per-angle metrics (JSON)</a>
+    </div>
   </details>
 </section>
 <section id="p2" class="study">
@@ -909,10 +906,6 @@ python 04_video_generation/scripts/run_repaint.py --stage coarse --n_images 64</
       <figure><video controls preload="metadata" playsinline src="05_audio_visual_generation/audio_text/slides_av/s20_cat_meow_d.mp4"></video><figcaption>SE2 student, cat meow.</figcaption></figure>
       <figure><video controls preload="metadata" playsinline src="05_audio_visual_generation/audio_text/slides_av/s20_sheep_bleat_t.mp4"></video><figcaption>Teacher, sheep bleat.</figcaption></figure>
       <figure><video controls preload="metadata" playsinline src="05_audio_visual_generation/audio_text/slides_av/s20_sheep_bleat_d.mp4"></video><figcaption>SE2 student, sheep bleat.</figcaption></figure>
-    </div>
-    <div class="btns">
-      <a class="btn solid" href="05_audio_visual_generation/audio_text/pages/events/index.html">All event-class runs (mel + audio per sample)</a>
-      <a class="btn solid" href="05_audio_visual_generation/audio_text/pages/its/index.html">Images-that-sound comparison page</a>
     </div>
   </div>
   <details class="howto"><summary>How to run and detailed documentation</summary>
