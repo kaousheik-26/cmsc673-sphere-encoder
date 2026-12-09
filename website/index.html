@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>What Can a Sphere Encoder 2 Latent Do Beyond Generating Images?</title>
+<title>Analysing the Sphere Encoder Latent</title>
 <meta name="description" content="Four studies of what a pretrained Sphere Encoder 2 latent can do beyond generating images: intrinsic properties, image restoration, 3D, and audio-visual generation.">
 <link rel="stylesheet" href="assets/site.css">
 <script>try{if(localStorage.getItem("theme")==="dark")document.documentElement.dataset.theme="dark"}catch(e){}</script>
@@ -34,10 +34,16 @@
     <li class="sub"><a href="#p3-scene">Scene from 2 views</a></li>
     <li class="sub"><a href="#p3-text">Text → 3D</a></li>
     <li class="sub"><a href="#p3-early">Earlier routes</a></li>
-    <li><a href="#p4">Audio-visual generation</a></li>
-    <li class="sub"><a href="#p4-method">Method</a></li>
-    <li class="sub"><a href="#p4-results">Results</a></li>
-    <li class="sub"><a href="#p4-listen">Listen</a></li>
+    <li><a href="#p4">Video generation</a></li>
+    <li class="sub"><a href="#p4-paths">Videos as sphere paths</a></li>
+    <li class="sub"><a href="#p4-predictors">FrameNet vs RotNet</a></li>
+    <li class="sub"><a href="#p4-scale">Bigger doesn't help</a></li>
+    <li class="sub"><a href="#p4-animals">Animal Kingdom FrameFlow</a></li>
+    <li class="sub"><a href="#p4-halfsphere">Half-image completion</a></li>
+    <li><a href="#p5">Audio-visual generation</a></li>
+    <li class="sub"><a href="#p5-method">Method</a></li>
+    <li class="sub"><a href="#p5-results">Results</a></li>
+    <li class="sub"><a href="#p5-listen">Listen</a></li>
     <li><a href="#code">Code and layout</a></li>
     <li><a href="#citation">Citation</a></li>
   </ul>
@@ -45,18 +51,19 @@
 </nav>
 <main class="main-content">
   <div class="hero" id="overview">
-    <h1>What Can a Sphere Encoder 2 Latent Do<br>Beyond Generating Images?</h1>
+    <h1>Analysing the Sphere Encoder Latent</h1>
     <p class="hero-names">Apoorva Kulkarni, Aryan Bhosale, Hemanth Nandakumar, Kaousheik Jayakumar, Vinayak Gupta</p>
     <div class="hero-links">
       <a class="pill-btn" href="https://github.com/kaousheik-26/cmsc673-sphere-encoder">Code</a>
-      <a class="pill-btn light" href="#p1">Intrinsic properties</a> <a class="pill-btn light" href="#p2">Image restoration</a> <a class="pill-btn light" href="#p3">3D visualization</a> <a class="pill-btn light" href="#p4">Audio-visual generation</a>
+      <a class="pill-btn light" href="#p1">Intrinsic properties</a> <a class="pill-btn light" href="#p2">Image restoration</a> <a class="pill-btn light" href="#p3">3D visualization</a> <a class="pill-btn light" href="#p4">Video generation</a> <a class="pill-btn light" href="#p5">Audio-visual generation</a>
     </div>
   </div>
 
-  <div class="tldr"><div class="tldr-label">TL;DR</div><div>We probe a pretrained Sphere Encoder 2 latent four ways.
+  <div class="tldr"><div class="tldr-label">TL;DR</div><div>We probe a pretrained Sphere Encoder 2 latent five ways.
     It already encodes approximate <b>depth and sky masks</b> that one latent move can expose; it <b>repairs blurred, noisy,
     hazy and overexposed images</b> with no restoration training; small models inside it support <b>3D</b> (image → object,
-    two-view scenes, text → object); and, with spectrograms drawn as images, it <b>generates sound and "images that
+    two-view scenes, text → object); single-frame <b>video predictors</b> learn how far a video moves in the latent but
+    not which way, so freezing the first frame stays hard to beat; and, with spectrograms drawn as images, it <b>generates sound and "images that
     sound"</b>, though each result has clear limits.</div></div>
 
   <section id="background">
@@ -64,7 +71,7 @@
     <p>The Sphere Encoder is an image autoencoder whose latent lives on a sphere. Its encoder turns an image into a latent,
       the latent is normalised onto the sphere, and its decoder turns any point on that sphere back into an image. Because
       random points on the sphere also decode to images, the same model is a one-step generator, and moving a latent a
-      little and decoding again is a natural way to edit, repair or probe it. All four studies build on the released
+      little and decoding again is a natural way to edit, repair or probe it. All five studies build on the released
       checkpoints; the shared model code is in
       <a href="https://github.com/kaousheik-26/cmsc673-sphere-encoder/tree/main/sphere"><code>sphere/</code></a>.</p>
   </section>
@@ -590,6 +597,203 @@ python -m pytest se3d/tests -q</code></pre>
 </section>
 <section id="p4" class="study">
   <div class="study-num">Study 4</div>
+  <h2>Video generation from a single frame</h2>
+  <p class="question">Shown only the first frame of a video, can a model predict the later frames inside the SE2 latent space?</p>
+  <p>Only partly. Every frame of a video can be found in the SE2 latent space, so a video is a path on the sphere. But small
+      predictors trained from the first frame learn how far the video moves, not which way: on 16 new clips each one is
+      worse than simply freezing the first frame (best 20.4&deg; vs 13.6&deg; of error). Given the true direction, the same
+      model drops to 4.5&deg;. On real animal videos, a 132M-parameter flow-matching model produces plausible motion
+      (FD-DINO 27.78 vs 41.70 for freezing), but it still loses to freezing on LPIPS, and its direction is about 74&deg; off.</p>
+  <div class="btns"><a class="btn solid" href="04_video_generation/pages/index.html">Overview page (all experiments)</a> <a class="btn solid" href="04_video_generation/pages/compare.html">FrameNet vs RotNet</a> <a class="btn" href="04_video_generation/pages/rotnet.html">RotNet page</a> <a class="btn" href="04_video_generation/pages/fn106m.html">FrameNet 10M vs 106M</a> <a class="btn" href="https://github.com/kaousheik-26/cmsc673-sphere-encoder/tree/main/04_video_generation">Code and README</a></div>
+  <div class="sub">
+    <h3 id="p4-paths">Videos as paths on the sphere</h3>
+    <p>SE2 maps every 256&nbsp;&times;&nbsp;256 image to one point on a sphere (256 tokens &times; 384 numbers = 98,304 numbers,
+      on a sphere of radius &radic;98,304 &asymp; 313.5). A video is therefore a path of points, and predicting a video means
+      predicting where that path goes. The test data are 5&nbsp;s clips (81 frames at 16&nbsp;fps) generated from text prompts by
+      the open Wan2.1 T2V 1.3B model, centre-cropped to 256&nbsp;&times;&nbsp;256: 24 training clips and 16 test clips from prompts that
+      do not overlap. The encoder and decoder are frozen (<code>sphere2-base-imagenet-256px</code>).</p>
+    <ul class="tight">
+      <li><strong>Holding a video works.</strong> Searching a latent for each frame, starting from the previous frame's latent
+        (150 Adam steps, LPIPS + L1), redraws the clips at LPIPS 0.068, against 0.215 for the encoder's own redraw, and quality
+        does not decay over the 5&nbsp;s.</li>
+      <li><strong>Extrapolating the path does not.</strong> The encoder's path turns about 96&deg; per frame on average (90&deg; is a
+        random walk), so "keep going in the same direction" predicts the next frame worse than "copy the last frame"
+        (8.1&deg; vs 5.3&deg; error). Rolling out 5&nbsp;s from two frames, with extrapolation or a fitted linear map, breaks down
+        within about a second, and freezing the first frame beats every such predictor.</li>
+    </ul>
+    <div class="grid2">
+      <figure>
+        <video controls preload="metadata" muted playsinline loop src="04_video_generation/pages/media/base_search_clip05_cat_turning.mp4"></video>
+        <figcaption>"Cat turning" training clip. Columns: true frame (Wan2.1) &middot; encoder redraw &middot; searched latent. The
+          search uses the true frames, so it is an upper bound on what a predictor could reach, not generation.</figcaption>
+      </figure>
+      <figure>
+        <img loading="lazy" src="04_video_generation/pages/media/sphere_encoder.png" alt="Encoder latent paths of the 24 training clips on the sphere">
+        <figcaption>Encoder latent paths of the 24 training clips, all starting at the north pole (frame 0). Distance from the pole is
+          the true angle from frame 0; the direction around the pole uses each clip's top 2 directions of movement, so sideways
+          positions are an approximation.</figcaption>
+      </figure>
+    </div>
+  </div><div class="sub">
+    <h3 id="p4-predictors">FrameNet and RotNet: how far vs which way</h3>
+    <p>Both models read the frozen SE2 latent of frame 0 plus a time <i>t</i>, and output the latent of frame <i>t</i>. They share a
+      small transformer body (4 blocks, width 384, time injected through adaptive LayerNorm) and differ only in the head:</p>
+    <ul class="tight">
+      <li><strong>FrameNet</strong> (10.15M parameters) outputs one arrow, tangent to the sphere at frame 0, and walks along the sphere
+        by it (the exp map). It is trained with one loss, 1&nbsp;&minus;&nbsp;cos of the angle between guess and true frame, so distance
+        and direction errors are tangled together.</li>
+      <li><strong>RotNet</strong> (10.44M) splits the guess into <em>how far</em> (one angle) and <em>which way</em> (a unit direction),
+        each with its own loss: |angle error|/10&deg; + (1&nbsp;&minus;&nbsp;cos of the direction error). 1&deg; of distance error costs the same
+        as 26&deg; of direction error. One variant also sees frame 2 as a hint.</li>
+    </ul>
+    <p>Both see 64 random (clip, frame) pairs per step from the 24 training clips and train for 4,000 steps; the errors below
+      are on the 16 new clips, averaged over every frame after the first.</p>
+    <div class="tablewrap"><table>
+      <tr><th>Model (16 new clips)</th><th class="num">Angle error &darr;</th><th class="num">How far off &darr;</th><th class="num">Which way off &darr;</th></tr>
+      <tr class="best"><td>Freeze the first frame</td><td class="num">13.6&deg;</td><td class="num"></td><td class="num"></td></tr>
+      <tr><td>FrameNet 10M</td><td class="num">21.3&deg;</td><td class="num">5.8&deg;</td><td class="num">82&deg;</td></tr>
+      <tr><td>FrameNet 106M</td><td class="num">21.9&deg;</td><td class="num">6.0&deg;</td><td class="num">82&deg;</td></tr>
+      <tr><td>RotNet 10M</td><td class="num">20.4&deg;</td><td class="num">4.5&deg;</td><td class="num">82&deg;</td></tr>
+      <tr><td>RotNet after 200k steps</td><td class="num">21.0&deg;</td><td class="num">4.8&deg;</td><td class="num">84&deg;</td></tr>
+      <tr><td class="muted">RotNet with the true direction (a test, not a model)</td><td class="num muted">4.5&deg;</td><td class="num muted">4.5&deg;</td><td class="num muted">0&deg;</td></tr>
+    </table></div>
+    <p class="small muted">A direction 90&deg; off is a blind guess; beyond 60&deg; off, any move lands further from the truth than
+      freezing. "How far" and "which way" for FrameNet are recovered from three angles with the spherical law of cosines.</p>
+    <p>Distance is easy and carries over to new clips. Direction is the whole problem: about 82&deg; off on new clips for every
+      model, against about 30&deg; on RotNet's training clips. None of the 4,000-step predictors beats freezing on any of the 16
+      new clips (LPIPS). Keeping RotNet's own distance but swapping in the true direction beats freezing on 14 of 16, at LPIPS
+      0.22, about the level of the encoder's own redraw.</p>
+    <div class="grid2">
+      <figure>
+        <video controls preload="metadata" muted playsinline loop src="04_video_generation/pages/anim/TwoHeads.mp4"></video>
+        <figcaption>Same guess, two ways to grade it. FrameNet gets one score for one arrow; RotNet outputs a distance (orange ring)
+          and a direction (purple arrow), graded separately, so each half can be checked and swapped on its own.</figcaption>
+      </figure>
+      <figure>
+        <video controls preload="metadata" muted playsinline loop src="04_video_generation/pages/anim/DirectionGap.mp4"></video>
+        <figcaption>Right distance, wrong direction: a guess more than 60&deg; off ends up further away than not moving at all.
+          Idealised; the real RotNet also overshoots the distance on new clips (17.6&deg; vs 13.6&deg;).</figcaption>
+      </figure>
+    </div>
+    <div class="grid2">
+      <figure>
+        <video controls preload="metadata" muted playsinline loop src="04_video_generation/pages/media/cmp_test_clip00_dog_beach.mp4"></video>
+        <figcaption>New test clip "Dog on beach", every model from frame 0 only. Tiles: true video &middot; freeze first frame &middot;
+          FrameNet &middot; FrameNet + image loss &middot; per-token MLP &middot; RotNet &middot; RotNet + frame-2 hint &middot; RotNet's distance with
+          the true direction (a cheat that shows what a correct direction would buy).</figcaption>
+      </figure>
+      <figure>
+        <video controls preload="metadata" muted playsinline loop src="04_video_generation/pages/media/cmp_test_clip01_man_jogging.mp4"></video>
+        <figcaption>New test clip "Man jogging", same tiles. Compare the last tile with the RotNet tile: the distance is the same,
+          only the direction differs.</figcaption>
+      </figure>
+    </div>
+  </div><div class="sub">
+    <h3 id="p4-scale">Bigger or longer training does not help</h3>
+    <p>To test whether the 10M model was simply too small, FrameNet was grown to 106M parameters (11 blocks of width 768) and
+      trained for 25k steps. It memorises the training clips (training-clip error falls from 6.0&deg; to 1.7&deg;), but its new-clip
+      error does not move (21.3&deg; to 21.9&deg;). Its best new-clip error, 17.1&deg; at step 1000, is still worse than freezing at
+      13.6&deg;. Training RotNet for 200k steps instead of 4,000 also leaves its direction about 84&deg; off on new clips. With 24
+      training clips, the models learn those clips, not motion; a frame-2 hint does not help either.</p>
+    <figure>
+      <video controls preload="metadata" muted playsinline loop src="04_video_generation/pages/anim106/Curve106.mp4"></video>
+      <figcaption>Real training log of the 106M FrameNet: new-clip error is lowest at step 1000 and then rises to 21.9&deg;, while
+        training-clip error keeps falling to 1.7&deg;.</figcaption>
+    </figure>
+  </div><div class="sub">
+    <h3 id="p4-animals">Real animal videos: FrameFlow-PF on Animal Kingdom</h3>
+    <p>The next step moves to real video and to a generative model. <strong>FrameFlow-PF</strong> (132.4M parameters) generates frame
+      <i>k</i> (1 to 32, 8&nbsp;fps, 4&nbsp;s) from frame 0's SE2 latent by <em>flow matching</em>: it starts from noise in the plane tangent
+      to the sphere at frame 0 and learns to turn it into that frame, then maps the result back onto the sphere. Each frame is
+      generated on its own from (frame 0, <i>k</i>), with no frame seeing another. The SE2 decoder is fine-tuned jointly (at
+      learning rate 1e-5) through pixel L1 and LPIPS losses. Data: Animal Kingdom, 3,502 training videos (490,049 valid
+      starts) encoded by the frozen SE2 encoder, 151 validation windows. Training: 200,000 steps on one GPU (85.8 hours),
+      sampled with 30 Heun steps and classifier-free guidance 1.5.</p>
+    <div class="tablewrap"><table>
+      <tr><th>151 validation windows, one sample each</th><th class="num">LPIPS &darr;</th><th class="num">FD-DINO &darr;</th><th class="num">Latent error &darr;</th><th class="num">Direction off &darr;</th><th class="num">Motion vs real</th></tr>
+      <tr><td>Freeze the first frame</td><td class="num">0.3447</td><td class="num">41.70</td><td class="num"></td><td class="num"></td><td class="num"></td></tr>
+      <tr><td>FrameFlow-PF, step 5,000</td><td class="num">0.4088</td><td class="num">39.18</td><td class="num">18.41&deg;</td><td class="num">82.6&deg;</td><td class="num">0.69&times;</td></tr>
+      <tr><td>FrameFlow-PF, step 60,000</td><td class="num">0.4091</td><td class="num">29.46</td><td class="num">18.26&deg;</td><td class="num">76.0&deg;</td><td class="num">0.94&times;</td></tr>
+      <tr class="best"><td>FrameFlow-PF, step 180,000 (selected)</td><td class="num">0.3943</td><td class="num">27.78</td><td class="num">17.82&deg;</td><td class="num">74.2&deg;</td><td class="num">0.92&times;</td></tr>
+      <tr><td>FrameFlow-PF, step 200,000</td><td class="num">0.3954</td><td class="num">27.58</td><td class="num">17.88&deg;</td><td class="num">73.9&deg;</td><td class="num">0.94&times;</td></tr>
+      <tr><td class="muted">Real clip, encoded and decoded by SE2</td><td class="num muted">0.2247</td><td class="num muted"></td><td class="num muted"></td><td class="num muted"></td><td class="num muted"></td></tr>
+    </table></div>
+    <p class="small muted">Freeze and decoded-real values are those of the step-180,000 evaluation. LPIPS compares each generated
+      frame with the real frame, so it punishes plausible motion that drifts from the real clip; FD-DINO compares the distribution
+      of DINO features and ignores alignment. The selected checkpoint has the lowest LPIPS among evaluations whose motion is at
+      least 0.5&times; real.</p>
+    <p>The samples move about as much as real video and look like animals in motion (FD-DINO well below freezing), but they only
+      roughly follow the real clip: direction is about 74&deg; off, where 90&deg; is a guess, and LPIPS stays above freezing on average.
+      On 10 fixed test clips only 2 beat freezing, the same as on 10 fixed training clips, so the gain from 60k to 180k steps
+      is not memorisation. The last 20k steps are flat under a constant learning rate. The design document also specifies
+      three variants (FrameNet-PF regression, autoregressive FrameNet-AR and FrameFlow-AR); it reports results only for the
+      FrameFlow-PF run above.</p>
+    <div class="callout">
+      <p><b>Limits.</b> The FrameNet / RotNet results use 24 + 16 generated (not real) clips, one seed each. The Animal Kingdom
+        run is evaluated on the validation split and 10 fixed test clips; a full test-set evaluation with FVD is still to do.
+        No media of the Animal Kingdom samples are included in the repository.</p>
+    </div>
+  </div><div class="sub">
+    <h3 id="p4-halfsphere">Groundwork: half-image completion on the sphere</h3>
+    <p>The shared SE2 tooling of this study (<code>halfsphere/</code>: backbone wrapper, sphere geometry, metrics, run records) comes
+      from a first, training-free experiment: given the left half of a Flowers-102 image, find latents whose decodings match it,
+      using the frozen <code>sphere2-base-flowers-256px</code>. Three solvers were compared: <strong>Repaint</strong> (partly noise the latent,
+      let the decoder repaint, restore the visible half, repeat), <strong>Ridge Map</strong> (linearise the decoder and map which latent
+      directions leave the visible half unchanged) and <strong>Steer</strong> (gradient descent on the sphere).</p>
+    <ul class="tight">
+      <li>The set of latents that fit the visible half is enormous: at the true latent, roughly 97,600 of 98,303 directions leave the
+        observed half unchanged to first order. Distance to the true image therefore barely separates methods (LPIPS 0.61 to 0.68 for every method).</li>
+      <li>Repaint gives realistic completions (KID ten times below a mirror fill) but never settles and leaves a seam; Steer fits the
+        visible half better than the true latent does (25.8 vs 21.3 dB), and 10 Ridge Map refinement steps lift Repaint's
+        visible-half PSNR from 20.2 to 26.4 dB.</li>
+    </ul>
+    <p class="small muted">Details: <a href="https://github.com/kaousheik-26/cmsc673-sphere-encoder/blob/main/04_video_generation/docs/RESULTS.md">docs/RESULTS.md</a>; what was checked against the
+      SE2 code: <a href="https://github.com/kaousheik-26/cmsc673-sphere-encoder/blob/main/04_video_generation/docs/reconciliation.md">docs/reconciliation.md</a>.</p>
+  </div>
+  <details class="howto"><summary>How to run and detailed documentation</summary>
+    <h4>How to run</h4>
+    <p>Setup: install the root requirements and put the SE2 checkpoints under <code>workspace/experiments/&lt;job&gt;/</code> as the
+      repository README describes. Run from the repository root with <code>PYTHONPATH=04_video_generation</code> (default <code>workspace/</code> paths resolve there), so the scripts find
+      <code>spherevideo/</code> and <code>halfsphere/</code>. Default data paths point at our cluster; every script prints its options.</p>
+<pre><code># from the repository root
+export PYTHONPATH=04_video_generation
+
+# Unit tests (CPU, dummy backbone)
+python -m pytest 04_video_generation/tests -q
+
+# Result pages: serve the folder, then open http://127.0.0.1:8000/index.html
+(cd 04_video_generation/pages &amp;&amp; python -m http.server 8000 --bind 127.0.0.1)
+
+# Wan2.1 clips: holding / next-frame probe, FrameNet and RotNet
+python 04_video_generation/scripts/run_video_probe.py --help
+python 04_video_generation/scripts/train_framenet.py --help
+python 04_video_generation/scripts/train_rotnet.py --help          # --hint none | two
+
+# Animal Kingdom: encode to SE2 latents, train FrameFlow-PF, render samples
+python 04_video_generation/scripts/ak_encode.py --rank 0 --world 4
+torchrun --standalone --nproc_per_node=1 04_video_generation/scripts/train_ak_pf_flow.py --out runs/frameflow_pf_h100 \
+  --latent_dir &lt;latents&gt; --manifest &lt;manifest_final.csv&gt; --frames_dir &lt;frames&gt; ...   # full recipe in docs/AK_FRAMENET_PF.md
+python 04_video_generation/scripts/render_ak_pf_flow.py --run runs/frameflow_pf_h100 --ckpt best --label best --n_samples 3
+
+# Half-image completion (halfsphere)
+python 04_video_generation/scripts/smoke_se2.py
+python 04_video_generation/scripts/run_repaint.py --stage coarse --n_images 64</code></pre>
+
+    <h4>Detailed documentation</h4>
+    <div class="btns">
+      <a class="btn" href="https://github.com/kaousheik-26/cmsc673-sphere-encoder/blob/main/04_video_generation/pages/README.md">Result pages guide (pages/README.md)</a>
+      <a class="btn" href="https://github.com/kaousheik-26/cmsc673-sphere-encoder/blob/main/04_video_generation/docs/AK_FRAMENET_PF.md">Animal Kingdom models and 200k run</a>
+      <a class="btn" href="https://github.com/kaousheik-26/cmsc673-sphere-encoder/tree/main/04_video_generation/docs/ak_frameflow_pf_200k">200k training curves (CSV)</a>
+      <a class="btn" href="https://github.com/kaousheik-26/cmsc673-sphere-encoder/blob/main/04_video_generation/docs/HALFSPHERE.md">halfsphere package</a>
+      <a class="btn" href="https://github.com/kaousheik-26/cmsc673-sphere-encoder/blob/main/04_video_generation/docs/RESULTS.md">Half-image completion results</a>
+      <a class="btn" href="https://github.com/kaousheik-26/cmsc673-sphere-encoder/blob/main/04_video_generation/docs/reconciliation.md">SE2 code reconciliation</a>
+      <a class="btn" href="https://github.com/kaousheik-26/cmsc673-sphere-encoder/blob/main/04_video_generation/presentation/manim/README.md">Animations (manim)</a>
+    </div>
+  </details>
+</section>
+
+  <section id="p5" class="study">
+  <div class="study-num">Study 5</div>
   <h2>Audio-visual generation</h2>
   <p class="question">Can an image autoencoder generate sound, and a picture that is also a sound?</p>
   <p>Yes, up to a point. If a mel spectrogram is drawn as a 256&nbsp;&times;&nbsp;256 grey image, an SE2 fine-tuned on audio,
@@ -597,9 +801,9 @@ python -m pytest se3d/tests -q</code></pre>
       almost as often as real clips. In a distilled "images that sound" model, SE2 makes canvases that are both a picture
       and a spectrogram about 8&times; faster than the teacher, but far less often correct for both senses at once,
       especially on held-out prompt pairs.</p>
-  <div class="btns"><a class="btn solid" href="04_audio_visual_generation/audio_text/pages/events/index.html">Listen: event-class samples</a> <a class="btn solid" href="04_audio_visual_generation/audio_text/pages/its/index.html">Listen: images that sound</a> <a class="btn" href="https://github.com/kaousheik-26/cmsc673-sphere-encoder/blob/main/04_audio_visual_generation/audio_text/README.md">Full user guide (README)</a></div>
+  <div class="btns"><a class="btn solid" href="05_audio_visual_generation/audio_text/pages/events/index.html">Listen: event-class samples</a> <a class="btn solid" href="05_audio_visual_generation/audio_text/pages/its/index.html">Listen: images that sound</a> <a class="btn" href="https://github.com/kaousheik-26/cmsc673-sphere-encoder/blob/main/05_audio_visual_generation/audio_text/README.md">Full user guide (README)</a></div>
   <div class="sub">
-    <h3 id="p4-method">Method: sound as an image</h3>
+    <h3 id="p5-method">Method: sound as an image</h3>
     <p>SE2 (<code>sphere2-large-imagenet-fd-lite-256px</code>) is an ImageNet image generator: an encoder maps a 256&nbsp;&times;&nbsp;256
       image to a latent on a sphere (256 tokens &times; 384 channels), and a decoder maps a (noised) latent back to an image.
       To use it for audio, each clip is turned into a picture:</p>
@@ -637,7 +841,7 @@ python -m pytest se3d/tests -q</code></pre>
       sampled in 50 Euler steps. Pairs: 14 classes &times; (3 image &times; 2 sound prompts) = 84 seen pairs, plus 14 held-out pairs.
       A second student ("canvas-SE2") first fine-tunes SE2 on crops of the teacher canvases.</p>
   </div><div class="sub">
-    <h3 id="p4-results">Results</h3>
+    <h3 id="p5-results">Results</h3>
     <h4>Text &rarr; audio, 14 event classes</h4>
     <p>CLAP accuracy: the share of generated clips for which CLAP ranks the prompted class first among the 14 classes
       (chance = 1/14; real clips give the reference). FAD-CLAP: distance between the CLAP-embedding distributions of the
@@ -668,7 +872,7 @@ python -m pytest se3d/tests -q</code></pre>
         the same models that score them, which is optimistic.</p>
     </div>
   </div><div class="sub">
-    <h3 id="p4-listen">Listen and watch</h3>
+    <h3 id="p5-listen">Listen and watch</h3>
     <p class="muted small">Each video is a spectrogram (time left to right, low frequencies at the bottom) with its audio
       and a white playhead. Turn the sound on.</p>
     <h4>Text &rarr; audio: ground truth vs Strategy 1 vs Strategy 2</h4>
@@ -676,46 +880,46 @@ python -m pytest se3d/tests -q</code></pre>
 
     <h3 class="small">Cat meow</h4>
     <div class="grid3">
-      <figure><video controls preload="metadata" playsinline src="04_audio_visual_generation/audio_text/slides_av/s19_cat_meow_gt.mp4"></video><figcaption>Ground truth: a real cat-meow clip.</figcaption></figure>
-      <figure><video controls preload="metadata" playsinline src="04_audio_visual_generation/audio_text/slides_av/s19_cat_meow_s1.mp4"></video><figcaption>Strategy 1: generated from the cat-meow prompt.</figcaption></figure>
-      <figure><video controls preload="metadata" playsinline src="04_audio_visual_generation/audio_text/slides_av/s19_cat_meow_s2.mp4"></video><figcaption>Strategy 2: same prompt, SE2 also tuned on the event classes.</figcaption></figure>
+      <figure><video controls preload="metadata" playsinline src="05_audio_visual_generation/audio_text/slides_av/s19_cat_meow_gt.mp4"></video><figcaption>Ground truth: a real cat-meow clip.</figcaption></figure>
+      <figure><video controls preload="metadata" playsinline src="05_audio_visual_generation/audio_text/slides_av/s19_cat_meow_s1.mp4"></video><figcaption>Strategy 1: generated from the cat-meow prompt.</figcaption></figure>
+      <figure><video controls preload="metadata" playsinline src="05_audio_visual_generation/audio_text/slides_av/s19_cat_meow_s2.mp4"></video><figcaption>Strategy 2: same prompt, SE2 also tuned on the event classes.</figcaption></figure>
     </div>
     <h3 class="small">Dog bark</h4>
     <div class="grid3">
-      <figure><video controls preload="metadata" playsinline src="04_audio_visual_generation/audio_text/slides_av/s19_dog_bark_gt.mp4"></video><figcaption>Ground truth: a real dog-bark clip.</figcaption></figure>
-      <figure><video controls preload="metadata" playsinline src="04_audio_visual_generation/audio_text/slides_av/s19_dog_bark_s1.mp4"></video><figcaption>Strategy 1.</figcaption></figure>
-      <figure><video controls preload="metadata" playsinline src="04_audio_visual_generation/audio_text/slides_av/s19_dog_bark_s2.mp4"></video><figcaption>Strategy 2.</figcaption></figure>
+      <figure><video controls preload="metadata" playsinline src="05_audio_visual_generation/audio_text/slides_av/s19_dog_bark_gt.mp4"></video><figcaption>Ground truth: a real dog-bark clip.</figcaption></figure>
+      <figure><video controls preload="metadata" playsinline src="05_audio_visual_generation/audio_text/slides_av/s19_dog_bark_s1.mp4"></video><figcaption>Strategy 1.</figcaption></figure>
+      <figure><video controls preload="metadata" playsinline src="05_audio_visual_generation/audio_text/slides_av/s19_dog_bark_s2.mp4"></video><figcaption>Strategy 2.</figcaption></figure>
     </div>
     <h3 class="small">Church bell</h4>
     <div class="grid3">
-      <figure><video controls preload="metadata" playsinline src="04_audio_visual_generation/audio_text/slides_av/s19_church_bell_gt.mp4"></video><figcaption>Ground truth: a real church-bell clip.</figcaption></figure>
-      <figure><video controls preload="metadata" playsinline src="04_audio_visual_generation/audio_text/slides_av/s19_church_bell_s1.mp4"></video><figcaption>Strategy 1.</figcaption></figure>
-      <figure><video controls preload="metadata" playsinline src="04_audio_visual_generation/audio_text/slides_av/s19_church_bell_s2.mp4"></video><figcaption>Strategy 2.</figcaption></figure>
+      <figure><video controls preload="metadata" playsinline src="05_audio_visual_generation/audio_text/slides_av/s19_church_bell_gt.mp4"></video><figcaption>Ground truth: a real church-bell clip.</figcaption></figure>
+      <figure><video controls preload="metadata" playsinline src="05_audio_visual_generation/audio_text/slides_av/s19_church_bell_s1.mp4"></video><figcaption>Strategy 1.</figcaption></figure>
+      <figure><video controls preload="metadata" playsinline src="05_audio_visual_generation/audio_text/slides_av/s19_church_bell_s2.mp4"></video><figcaption>Strategy 2.</figcaption></figure>
     </div>
     <p class="small muted">More classes (bird chirp, gunshot, pig oink) are in
-      <a href="https://github.com/kaousheik-26/cmsc673-sphere-encoder/tree/main/04_audio_visual_generation/audio_text/slides_av">slides_av/</a>;
-      every run and sample is on the <a href="04_audio_visual_generation/audio_text/pages/events/index.html">event-class page</a>.</p>
+      <a href="https://github.com/kaousheik-26/cmsc673-sphere-encoder/tree/main/05_audio_visual_generation/audio_text/slides_av">slides_av/</a>;
+      every run and sample is on the <a href="05_audio_visual_generation/audio_text/pages/events/index.html">event-class page</a>.</p>
 
     <h4>Images that sound: teacher vs distilled SE2 student (held-out pairs)</h4>
     <p class="small muted">Each canvas should look like the image prompt and sound like the sound prompt. Left: SD1.5 + Auffusion teacher (~5.7 s per sample). Right: distilled SE2 student (0.67 s per sample).</p>
     <div class="grid2">
-      <figure><video controls preload="metadata" playsinline src="04_audio_visual_generation/audio_text/slides_av/s20_cow_moo_t.mp4"></video><figcaption>Teacher, cow moo.</figcaption></figure>
-      <figure><video controls preload="metadata" playsinline src="04_audio_visual_generation/audio_text/slides_av/s20_cow_moo_d.mp4"></video><figcaption>SE2 student, cow moo: compare how clearly the picture and the sound come through.</figcaption></figure>
-      <figure><video controls preload="metadata" playsinline src="04_audio_visual_generation/audio_text/slides_av/s20_cat_meow_t.mp4"></video><figcaption>Teacher, cat meow.</figcaption></figure>
-      <figure><video controls preload="metadata" playsinline src="04_audio_visual_generation/audio_text/slides_av/s20_cat_meow_d.mp4"></video><figcaption>SE2 student, cat meow.</figcaption></figure>
-      <figure><video controls preload="metadata" playsinline src="04_audio_visual_generation/audio_text/slides_av/s20_sheep_bleat_t.mp4"></video><figcaption>Teacher, sheep bleat.</figcaption></figure>
-      <figure><video controls preload="metadata" playsinline src="04_audio_visual_generation/audio_text/slides_av/s20_sheep_bleat_d.mp4"></video><figcaption>SE2 student, sheep bleat.</figcaption></figure>
+      <figure><video controls preload="metadata" playsinline src="05_audio_visual_generation/audio_text/slides_av/s20_cow_moo_t.mp4"></video><figcaption>Teacher, cow moo.</figcaption></figure>
+      <figure><video controls preload="metadata" playsinline src="05_audio_visual_generation/audio_text/slides_av/s20_cow_moo_d.mp4"></video><figcaption>SE2 student, cow moo: compare how clearly the picture and the sound come through.</figcaption></figure>
+      <figure><video controls preload="metadata" playsinline src="05_audio_visual_generation/audio_text/slides_av/s20_cat_meow_t.mp4"></video><figcaption>Teacher, cat meow.</figcaption></figure>
+      <figure><video controls preload="metadata" playsinline src="05_audio_visual_generation/audio_text/slides_av/s20_cat_meow_d.mp4"></video><figcaption>SE2 student, cat meow.</figcaption></figure>
+      <figure><video controls preload="metadata" playsinline src="05_audio_visual_generation/audio_text/slides_av/s20_sheep_bleat_t.mp4"></video><figcaption>Teacher, sheep bleat.</figcaption></figure>
+      <figure><video controls preload="metadata" playsinline src="05_audio_visual_generation/audio_text/slides_av/s20_sheep_bleat_d.mp4"></video><figcaption>SE2 student, sheep bleat.</figcaption></figure>
     </div>
     <div class="btns">
-      <a class="btn solid" href="04_audio_visual_generation/audio_text/pages/events/index.html">All event-class runs (mel + audio per sample)</a>
-      <a class="btn solid" href="04_audio_visual_generation/audio_text/pages/its/index.html">Images-that-sound comparison page</a>
+      <a class="btn solid" href="05_audio_visual_generation/audio_text/pages/events/index.html">All event-class runs (mel + audio per sample)</a>
+      <a class="btn solid" href="05_audio_visual_generation/audio_text/pages/its/index.html">Images-that-sound comparison page</a>
     </div>
   </div>
   <details class="howto"><summary>How to run and detailed documentation</summary>
     <h4>How to run</h4>
     <p>Unit tests run on CPU in about 30 s. Training and evaluation need GPUs and a local model cache; every script
       prints its options.</p>
-<pre><code>cd 04_audio_visual_generation/audio_text
+<pre><code>cd 05_audio_visual_generation/audio_text
 python -m pytest                     # unit tests (CPU, ~30 s)
 python train.py --help               # every script prints its options
 
@@ -728,8 +932,8 @@ python scripts/ev_metrics.py --out runs/ev_metrics</code></pre>
   
     <h4>Detailed documentation</h4>
     <div class="btns">
-      <a class="btn" href="https://github.com/kaousheik-26/cmsc673-sphere-encoder/blob/main/04_audio_visual_generation/README.md">04_audio_visual_generation/README.md</a>
-      <a class="btn" href="https://github.com/kaousheik-26/cmsc673-sphere-encoder/blob/main/04_audio_visual_generation/audio_text/README.md">audio_text/README.md (setup, data, every experiment, metrics)</a>
+      <a class="btn" href="https://github.com/kaousheik-26/cmsc673-sphere-encoder/blob/main/05_audio_visual_generation/README.md">05_audio_visual_generation/README.md</a>
+      <a class="btn" href="https://github.com/kaousheik-26/cmsc673-sphere-encoder/blob/main/05_audio_visual_generation/audio_text/README.md">audio_text/README.md (setup, data, every experiment, metrics)</a>
     </div>
   </details>
 </section>
@@ -742,7 +946,8 @@ python scripts/ev_metrics.py --out runs/ev_metrics</code></pre>
       <tr><td><a href="https://github.com/kaousheik-26/cmsc673-sphere-encoder/tree/main/01_intrinsic"><code>01_intrinsic/</code></a></td><td>depth, normals and segmentation probes; latent bias; class round-trip probe</td></tr>
       <tr><td><a href="https://github.com/kaousheik-26/cmsc673-sphere-encoder/tree/main/02_image_restoration"><code>02_image_restoration/</code></a></td><td><code>sphere_ir</code> library, restoration experiments, baselines, Gaussian-splatting fix, tests</td></tr>
       <tr><td><a href="https://github.com/kaousheik-26/cmsc673-sphere-encoder/tree/main/03_3d_visualization"><code>03_3d_visualization/</code></a></td><td><code>se3d</code> package: image → 3D, two-view scenes, text → 3D</td></tr>
-      <tr><td><a href="https://github.com/kaousheik-26/cmsc673-sphere-encoder/tree/main/04_audio_visual_generation"><code>04_audio_visual_generation/</code></a></td><td><code>audio_text</code>: text → audio, images that sound</td></tr>
+      <tr><td><a href="https://github.com/kaousheik-26/cmsc673-sphere-encoder/tree/main/04_video_generation"><code>04_video_generation/</code></a></td><td><code>spherevideo</code>, <code>halfsphere</code>: single frame → video, result pages</td></tr>
+      <tr><td><a href="https://github.com/kaousheik-26/cmsc673-sphere-encoder/tree/main/05_audio_visual_generation"><code>05_audio_visual_generation/</code></a></td><td><code>audio_text</code>: text → audio, images that sound</td></tr>
       <tr><td><code>sphere/</code>, <code>train.py</code>, <code>sample.py</code>, …</td><td>shared Sphere Encoder 2 code</td></tr>
     </table></div>
   </section>
@@ -750,7 +955,7 @@ python scripts/ev_metrics.py --out runs/ev_metrics</code></pre>
   <section id="citation">
     <h2>Citation</h2>
     <pre class="bibtex"><code>@misc{se2capstone2026,
-  title  = {What Can a Sphere Encoder 2 Latent Do Beyond Generating Images?},
+  title  = {Analysing the Sphere Encoder Latent},
   author = {Kulkarni, Apoorva and Bhosale, Aryan and Nandakumar, Hemanth and Jayakumar, Kaousheik and Gupta, Vinayak},
   note   = {CMSC673 Capstone in Machine Learning, University of Maryland, College Park},
   year   = {2026},
