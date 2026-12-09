@@ -5,8 +5,8 @@ threads of the project. Each one lives in its own numbered folder with its own R
 tests. The shared SE2 code (`sphere/`, `train.py`, `sample.py`, `edit.py`, `scripts/`) stays at the repository root
 and is used by all four.
 
-**Website:** https://kaousheik-26.github.io/cmsc673-sphere-encoder/ (an overview page per study, with figures, videos and
-audio). Its source is in [`website/`](website/); rebuild and publish it with `bash website/build.sh --publish`.
+**Website:** https://kaousheik-26.github.io/cmsc673-sphere-encoder/ (one project page covering all four studies, with figures,
+videos and audio). Its source is in [`website/`](website/); rebuild and publish it with `bash website/build.sh --publish`.
 
 | # | Folder | Question | Start here |
 |---|---|---|---|

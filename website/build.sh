@@ -2,7 +2,7 @@
 # Build (and optionally publish) the project website for GitHub Pages.
 #
 # The site is the repository tree itself (so pages can link to figures, videos and the existing result pages at
-# their repo paths) plus the contents of website/ copied to the site root (index.html, projects/, assets/).
+# their repo paths) plus the contents of website/ copied to the site root (index.html: the one-page project site, assets/site.css).
 #
 # Usage (from the repository root, on an up-to-date main):
 #   bash website/build.sh                 # build into _site/ and print a local preview command
@@ -15,8 +15,7 @@ OUT=_site
 rm -rf "$OUT" && mkdir -p "$OUT"
 git archive HEAD | tar -x -C "$OUT"            # tracked files only (no workspace/, caches, local edits)
 rm -rf "$OUT/website"
-cp -r website/index.html website/projects website/assets "$OUT/"
-rm -f "$OUT/projects/_TEMPLATE.html"            # authoring template, not a page
+cp -r website/index.html website/assets "$OUT/"
 # the image-restoration results page is stored as a body fragment (serve.py adds <!DOCTYPE>, <head>, charset);
 # write the wrapped version so it renders the same as a static file
 python3 -c "import sys; sys.path.insert(0, '02_image_restoration/inverse'); from serve import wrap_page; \
