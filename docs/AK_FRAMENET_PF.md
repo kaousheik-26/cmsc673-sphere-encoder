@@ -446,3 +446,106 @@ Memory fallbacks, in order:
 Smoke test first: the same command with `--out runs/ar_flow_smoke --steps 40 --eval_every 20 --val_max 8
 --div_windows 4 --sample_steps 4 --log_every 1` (with 8 val windows FD-DINO is skipped). Re-running the same command
 resumes from `<out>/state.pt`.
+
+## FrameFlow-PF full-data run (200k steps): results
+
+In one line: a per-frame flow-matching transformer learned to turn one real Animal Kingdom frame into 4 seconds of
+plausible animal motion. Clips it never saw came out about as good as clips it trained on, but the motion only roughly
+follows the real clip (direction error about 74°, where 90° is guessing).
+
+### Setup
+
+- Model: FrameFlow-PF (`spherevideo/frameflow_pf.py`), 132.4M parameters: width 768, depth 12, 12 heads, `--head_init normal`.
+  The network sees 512 tokens: the start frame's 256 SE2 latent tokens plus a noisy version of frame k's 256 tokens.
+  It is conditioned on k and tau and predicts the clean tangent at z0 (x-prediction).
+- Per frame, not autoregressive: each of the 32 frames is generated on its own from (z0, k) with its own noise. No
+  frame sees another frame, in training or sampling.
+- Decoder: SE2 `sphere2-base-imagenet-256px` (`ep0299.pth`), trained jointly at `--lr_dec 1e-5` (131.4M parameters).
+- Data: full Animal Kingdom, 3,502 training videos (490,049 valid starts), 151 validation windows, T = 32 frames at 8 fps.
+- Training: 200,000 steps on one GPU, batch 24 × grad accum 4 = 96 windows per step, `--lr 1e-4 --lr_head 1e-3`,
+  warmup 5,000, constant LR after warmup (`--min_lr_frac 1.0`), EMA 0.9999, grad clip 1.0, `--compile 2`.
+  The run took 85.8 hours, with no crashes and no GPU pauses (`scripts/ak_launch/full_baby.sh`).
+- Sampling: Heun, 30 steps, grid power 2, CFG 1.5 on z0.
+
+### Losses that were active
+
+Per window, 8 frames are drawn (one from each block of 4), plus frame 32 (`--pix_last 1`). All of them share one tau
+(`--tau_shared 1`). Total loss, `scripts/train_ak_pf_flow.py`:
+
+| Term | Weight | What it measures | Share of total, steps 0 to 2k | Share of total, steps 196k to 200k |
+|---|---|---|---|---|
+| Flow matching | 1.0 | x-prediction MSE / max(1 - tau, 0.05)², equal to the velocity MSE | 95.2% | 77.4% |
+| Pixel L1 | 1.0 | decoded predicted frame vs real frame, frame 32 only | 1.2% | 6.5% |
+| LPIPS (VGG) | 1.0 | same decoded frame, frame 32 only | 2.3% | 14.6% |
+| Latent | 0.1 | SmoothL1(0.1) + per-token (1 - cos) on the sphere | 0.1% | 0.2% |
+| Trajectory | 0.6 | pairwise geodesic-angle matrix vs real (`--shape_parts 1,0,0`: pairwise part only) | 0.6% | 0.3% |
+| Direction | 0.2 | (1 - cos) between predicted and real displacement at z0, weighted by real step size | 0.6% | 1.0% |
+| Consistency | 0.001 | change of the frame error between neighbouring frames | 0.0% | 0.0% |
+
+Every term except flow matching is weighted by tau per row, and is zero on the 10% of windows where z0 is dropped for
+CFG. The pixel terms also train the decoder. By the end, flow matching and LPIPS carry 92% of the total, while the
+trajectory, latent and consistency terms add up to about 0.5%.
+
+### Validation (151 windows, EMA net, one fixed-seed sample per window)
+
+| Step | LPIPS | Freeze LPIPS | Decoded-real LPIPS | FD-DINO | Freeze FD-DINO | Latent error | Best-of-2 error | Direction | Motion vs real |
+|---|---|---|---|---|---|---|---|---|---|
+| 5,000 | 0.4088 | 0.3614 | 0.2504 | 39.18 | 44.55 | 18.41° | 17.19° | 82.6° | 0.69× |
+| 20,000 | 0.4241 | 0.3546 | 0.2385 | 34.66 | 43.21 | 18.79° | 17.01° | 77.9° | 0.95× |
+| 60,000 | 0.4091 | 0.3500 | 0.2313 | 29.46 | 42.50 | 18.26° | 16.81° | 76.0° | 0.94× |
+| 100,000 | 0.4026 | 0.3476 | 0.2282 | 28.34 | 42.14 | 18.09° | 16.85° | 75.1° | 0.93× |
+| 140,000 | 0.3970 | 0.3461 | 0.2263 | 28.20 | 41.98 | 17.88° | 16.63° | 74.4° | 0.93× |
+| **180,000** | **0.3943** | 0.3447 | 0.2247 | 27.78 | 41.70 | 17.82° | 16.24° | 74.2° | 0.92× |
+| 185,000 | 0.3946 | 0.3448 | 0.2247 | **27.46** | 41.43 | 17.80° | 16.25° | 74.0° | 0.93× |
+| 200,000 | 0.3954 | 0.3441 | 0.2242 | 27.58 | 41.54 | 17.88° | 16.29° | **73.9°** | 0.94× |
+
+- `ckpt/best.pt` is step 180,000: lowest LPIPS among evals with motion ≥ 0.5× real.
+- The last 20k steps are flat: LPIPS moves by about 0.001 and FD-DINO by 0.3. Constant LR has done what it can, so a
+  cosine decay from 200k is the obvious next run.
+- LPIPS stays above freeze (repeat frame 0) on average, 0.394 vs 0.345. The samples look plausible but drift from the
+  real clip, and LPIPS punishes drift. FD-DINO, which ignores alignment, is well below freeze: 27.8 vs 41.7.
+- Real-motion reference: the decoded real clip moves 0.82× as much as the real video. Real flicker is 0.029 and the
+  model's is 0.067.
+
+### Fixed clips (10 train + 10 test, `scripts/ak_render_full.py`, page via `scripts/ak_compare_page.py`)
+
+| Split | Step | LPIPS | Freeze | Decoded real | Error | Direction | Motion | Clips beating freeze |
+|---|---|---|---|---|---|---|---|---|
+| Train | 60,000 | 0.440 | 0.400 | 0.219 | 19.4° | 73.0° | 1.01× | 1 / 10 |
+| Train | 180,000 | 0.423 | 0.392 | 0.208 | 19.2° | 71.1° | 0.98× | 2 / 10 |
+| Test | 60,000 | 0.408 | 0.357 | 0.233 | 17.8° | 75.3° | 0.97× | 1 / 10 |
+| Test | 180,000 | 0.401 | 0.352 | 0.225 | 17.3° | 71.7° | 1.09× | 2 / 10 |
+
+Test clips improved as much as train clips, so the gain from 60k to 180k is not memorisation.
+
+### Best training clips (`scripts/ak_score_clips.py`)
+
+The script scored 200 random clean training clips at step 180,000. Mean LPIPS was 0.366 (freeze 0.337) and mean
+direction 70.3°. 32 of the 200 beat freeze on LPIPS. Ranking by LPIPS gain over freeze also surfaces fake wins:
+caption fades, logos, a spinning globe, aerial pans. The 7 clips shown as highlights were therefore picked by eye
+from the top 24. On those 7, direction error is 42° to 67°.
+
+### Training curves
+
+`docs/ak_frameflow_pf_200k/train.csv` holds 400-step means (2,000 rows). `val.csv` holds every 5k eval (40 rows).
+Both were written by `scripts/ak_export_curves.py`. Start (step 100) to end (step 200k):
+
+| Curve | Start | End |
+|---|---|---|
+| Total loss | 14.19 | 0.546 |
+| Flow matching | 13.78 | 0.422 |
+| LPIPS (raw, unweighted) | 0.441 | 0.229 |
+| Latent error (raw) | 0.229 | 0.045 |
+| Direction cosine | 0.15 | 0.88 |
+| Motion vs real | 0.45 | 0.92 |
+
+These are training-batch numbers: one x-prediction step from a partly noised real frame. They are much easier than
+generating from noise and are not comparable with the validation table. For example, the training direction cosine of
+0.88 corresponds to about 28°, while generated clips sit at about 74°.
+
+### What to try next
+
+1. Cosine LR decay from the 200k state for 20k to 30k steps.
+2. Full test-set evaluation with FVD (`scripts/ak_video_metrics.py`).
+3. Couple the frames. The per-frame design leaves neighbouring frames tied only through z0, which likely accounts for
+   part of the drift and direction error. FrameFlow-AR is the comparison.
