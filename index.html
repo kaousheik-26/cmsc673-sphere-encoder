@@ -1,0 +1,983 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Analysing the Sphere Encoder Latent</title>
+<meta name="description" content="Four studies of what a pretrained Sphere Encoder 2 latent can do beyond generating images: intrinsic properties, image restoration, 3D, and audio-visual generation.">
+<link rel="stylesheet" href="assets/site.css">
+<script>try{if(localStorage.getItem("theme")==="dark")document.documentElement.dataset.theme="dark"}catch(e){}</script>
+</head>
+<body>
+<header class="topbar">
+  <a class="topbar-title" href="#overview">Sphere Encoder 2 · CMSC673</a>
+  <button class="toggle" id="theme" type="button" aria-label="Toggle dark mode">◐ <span>Dark</span></button>
+</header>
+<div class="page-wrap">
+<nav class="sidebar" aria-label="On this page">
+  <div class="sidebar-label">On this page</div>
+  <ul class="sidebar-nav">
+        <li><a href="#overview">Overview</a></li>
+    <li><a href="#p1">Intrinsic properties</a></li>
+    <li class="sub"><a href="#p1-intrinsics">Depth, normals, segmentation</a></li>
+    <li class="sub"><a href="#p1-bias">Latent bias</a></li>
+    <li class="sub"><a href="#p1-roundtrip">A → B → A round trip</a></li>
+    <li><a href="#p2">Image restoration</a></li>
+    <li class="sub"><a href="#p2-method">Method</a></li>
+    <li class="sub"><a href="#p2-loop">Restoration loop</a></li>
+    <li class="sub"><a href="#p2-latent-fix">One-step latent fix</a></li>
+    <li class="sub"><a href="#p2-baselines">Baselines</a></li>
+    <li class="sub"><a href="#p2-splat">Gaussian-splat artifacts</a></li>
+    <li><a href="#p3">3D visualization</a></li>
+    <li class="sub"><a href="#p3-overview">Setup and results</a></li>
+    <li class="sub"><a href="#p3-one-image">One image → 3D</a></li>
+    <li class="sub"><a href="#p3-scene">Scene from 2 views</a></li>
+    <li class="sub"><a href="#p3-text">Text → 3D</a></li>
+    <li class="sub"><a href="#p3-early">Earlier routes</a></li>
+    <li><a href="#p4">Video generation</a></li>
+    <li class="sub"><a href="#p4-paths">Videos as sphere paths</a></li>
+    <li class="sub"><a href="#p4-predictors">FrameNet vs RotNet</a></li>
+    <li class="sub"><a href="#p4-scale">Bigger doesn't help</a></li>
+    <li class="sub"><a href="#p4-animals">Animal Kingdom FrameFlow</a></li>
+    <li class="sub"><a href="#p4-halfsphere">Half-image completion</a></li>
+    <li><a href="#p5">Audio-visual generation</a></li>
+    <li class="sub"><a href="#p5-method">Method</a></li>
+    <li class="sub"><a href="#p5-results">Results</a></li>
+    <li class="sub"><a href="#p5-listen">Listen</a></li>
+    <li><a href="#code">Code and layout</a></li>
+    <li><a href="#citation">Citation</a></li>
+  </ul>
+  <div class="sidebar-bottom"><a href="https://github.com/kaousheik-26/cmsc673-sphere-encoder">GitHub repository</a></div>
+</nav>
+<main class="main-content">
+  <div class="hero" id="overview">
+    <h1>Analysing the Sphere Encoder Latent</h1>
+    <p class="hero-names">Apoorva Kulkarni, Aryan Bhosale, Hemanth Nandakumar, Kaousheik Jayakumar, Vinayak Gupta</p>
+    <div class="hero-links">
+      <a class="pill-btn" href="https://github.com/kaousheik-26/cmsc673-sphere-encoder">Code</a>
+      <a class="pill-btn light" href="#p1">Intrinsic properties</a> <a class="pill-btn light" href="#p2">Image restoration</a> <a class="pill-btn light" href="#p3">3D visualization</a> <a class="pill-btn light" href="#p4">Video generation</a> <a class="pill-btn light" href="#p5">Audio-visual generation</a>
+    </div>
+  </div>
+
+  <div class="tldr"><div class="tldr-label">TL;DR</div><div>We probe a pretrained Sphere Encoder 2 latent five ways.
+    It already encodes approximate <b>depth and sky masks</b> that one latent move can expose; it <b>repairs blurred, noisy,
+    hazy and overexposed images</b> with no restoration training; small models inside it support <b>3D</b> (image → object,
+    two-view scenes, text → object); single-frame <b>video predictors</b> learn how far a video moves in the latent but
+    not which way, so freezing the first frame stays hard to beat; and, with spectrograms drawn as images, it <b>generates sound and "images that
+    sound"</b>, though each result has clear limits.</div></div>
+
+  <section id="background">
+    <h2>Background: the Sphere Encoder</h2>
+    <p>The Sphere Encoder is an image autoencoder whose latent lives on a sphere. Its encoder turns an image into a latent,
+      the latent is normalised onto the sphere, and its decoder turns any point on that sphere back into an image. Because
+      random points on the sphere also decode to images, the same model is a one-step generator, and moving a latent a
+      little and decoding again is a natural way to edit, repair or probe it. All five studies build on the released
+      checkpoints; the shared model code is in
+      <a href="https://github.com/kaousheik-26/cmsc673-sphere-encoder/tree/main/sphere"><code>sphere/</code></a>.</p>
+  </section>
+
+  <section id="p1" class="study">
+  <div class="study-num">Study 1</div>
+  <h2>Intrinsic properties of the latent</h2>
+  <p class="question">What does the SE2 latent already know about an image, and what shape is the latent space?</p>
+  <p>One learned move on the latent sphere can make the frozen SE2 decoder draw an approximate depth map or a binary sky mask instead of RGB. Surface normals improve only modestly, and 150-class segmentation fails. The latent space also has a large, mostly content-free bias: all image latents sit in a narrow cone. Pushing an image through a class edit A&nbsp;&rarr;&nbsp;B&nbsp;&rarr;&nbsp;A keeps much of its content, but not all of it.</p>
+  <div class="btns"><a class="btn solid" href="01_intrinsic/latent_bias/dashboard/index.html">Interactive latent-bias dashboard</a></div>
+  <div class="sub">
+    <h3 id="p1-intrinsics">Can a latent edit make the frozen decoder output depth, normals or segmentation?</h3>
+    <p>We encode an RGB image, move its latent on the global sphere, and decode it with the original, frozen decoder. A <b>shared edit</b> learns one direction and one step size for all images (98,305 learned parameters) and sees no target at inference. A <i>geodesic</i> edit moves along the sphere. A <i>normalized addition</i> adds the direction and then re-projects onto the sphere. Targets come from teacher models (Depth Anything V2 for depth, Marigold for normals, SegFormer ADE20K for segmentation), so the scores measure agreement with a teacher, not physical ground truth. The original suite uses 144 ImageNet images; a follow-up adds 66 training runs, 96 + 96 fresh evaluation images, binary sky masks, and an 80-image measured-depth pilot on DIODE.</p>
+
+    <div class="callout">
+      <p><b>Short answer.</b> The strongest evidence is for approximate teacher-depth extraction and binary sky-mask extraction. Normal improvements are modest, full 150-class segmentation fails, and transfer to fresh categories and measured depth is limited. Geodesic movement does not consistently beat normalized addition. The results do not show a universal scene-intrinsic direction or calibrated metric depth.</p>
+    </div>
+
+    <h4>Depth: shared edits clearly beat the template baseline</h4>
+    <p>Lower MSE is better; means over three seeds. "New category" means categories absent from edit training.</p>
+    <div class="tablewrap"><table>
+      <tr><th>Method</th><th class="num">Familiar held-out MSE (24)</th><th class="num">New-category MSE (24)</th><th class="num">New-category Pearson</th></tr>
+      <tr><td>Training depth template</td><td class="num">0.08411</td><td class="num">0.05311</td><td class="num">0.7445</td></tr>
+      <tr><td>Random geodesic edit at learned size</td><td class="num">0.22598</td><td class="num">0.20097</td><td class="num">-0.1305</td></tr>
+      <tr><td>Shared geodesic edit</td><td class="num">0.03951</td><td class="num">0.02690</td><td class="num">0.8782</td></tr>
+      <tr class="best"><td>Shared normalized addition</td><td class="num">0.03691</td><td class="num">0.02585</td><td class="num">0.8813</td></tr>
+    </table></div>
+    <p class="small muted">The edit is image-specific, not a fixed template: geodesic output MSE is 0.02690 against its own targets versus 0.06752 against shuffled targets. Depth values are relative (per-image normalized), not meters. On fresh images, MSE rises to 0.03246 (familiar) and 0.05444 (new categories) for the shared geodesic edit. More complex editors (conditioned step size, four-direction dictionary) do not consistently help.</p>
+
+    <figure>
+      <img loading="lazy" src="01_intrinsic/experiments/intrinsics/assets/depth-unseen-categories/geodesic_unseen_overview.png" alt="Depth from a shared geodesic edit on new-category images">
+      <figcaption>Shared geodesic depth edit on categories it never trained on (seed 673). Columns: RGB input, teacher depth, decoder output after the edit, training-mean template, and the teacher depth passed through the autoencoder. Compare column 3 with column 2: silhouettes and the near-far gradient come through, but texture and color from the input still leak in.</figcaption>
+    </figure>
+
+    <h4>Binary sky masks: works, with a clear drop on new categories</h4>
+    <p>Pooled sky-class IoU (higher is better). The mean RGB of the decoder output is thresholded at 0.5.</p>
+    <div class="tablewrap"><table>
+      <tr><th>Method</th><th class="num">Original unseen (24)</th><th class="num">Fresh familiar (96)</th><th class="num">Fresh new categories (96)</th></tr>
+      <tr><td>Zero edit</td><td class="num">0.2934</td><td class="num">0.4241</td><td class="num">0.1421</td></tr>
+      <tr><td>Training template</td><td class="num">0.1013</td><td class="num">0.1133</td><td class="num">0.0560</td></tr>
+      <tr><td>Random addition at learned size</td><td class="num">0.2218</td><td class="num">0.3063</td><td class="num">0.1073</td></tr>
+      <tr><td>Shared geodesic</td><td class="num">0.8011</td><td class="num">0.7547</td><td class="num">0.3705</td></tr>
+      <tr class="best"><td>Shared addition</td><td class="num">0.8077</td><td class="num">0.7547</td><td class="num">0.4129</td></tr>
+      <tr><td>Linear probe</td><td class="num">0.7337</td><td class="num">0.7505</td><td class="num">0.3562</td></tr>
+      <tr><td>Nonlinear probe</td><td class="num">0.7691</td><td class="num">0.7997</td><td class="num">0.3720</td></tr>
+    </table></div>
+
+    <div class="grid2">
+      <figure>
+        <img loading="lazy" src="01_intrinsic/experiments/followup/assets/01-sky-successes-and-failures.png" alt="Sky-mask successes and failures">
+        <figcaption>Hand-picked examples (fresh new categories, addition edit): a correct sky mask, a correct empty mask, and two false positives where a bright indoor wall or background is labeled as sky. These examples show typical behavior; they do not show how often each case happens.</figcaption>
+      </figure>
+      <figure>
+        <img loading="lazy" src="01_intrinsic/experiments/followup/assets/04-sky-performance.png" alt="Sky IoU across evaluation splits">
+        <figcaption>Sky IoU for each method on each evaluation set. Learned edits are far above the controls on the original split, then drop sharply on fresh new categories.</figcaption>
+      </figure>
+    </div>
+
+    <h4>Surface normals, multiclass segmentation, measured depth</h4>
+    <ul class="tight">
+      <li><b>Normals (modest):</b> mean angular error on new categories goes from 30.83° (training spatial template) to 27.35° (shared geodesic) and 27.63° (shared addition). A nonlinear probe reaches 26.93°.</li>
+      <li><b>150-class segmentation (fails):</b> new-category mIoU is 0.00234 for the geodesic RGB-loss edit and 0.00418 for addition with categorical loss. A separate linear probe on frozen latents reaches 0.08427 (39.22% pixel agreement). The label information is in the latent, but a shared decoder edit cannot read it out.</li>
+      <li><b>Measured depth on DIODE (weak):</b> every editor has worse normalized inverse MSE than the training template (template 0.11185; shared geodesic 0.12104; shared addition 0.11831), even though its correlation is higher. Direct probes transfer better (nonlinear probe 0.08582).</li>
+    </ul>
+    <div class="grid2">
+      <figure>
+        <img loading="lazy" src="01_intrinsic/experiments/followup/assets/05-depth-complexity.png" alt="Depth MSE versus editor complexity">
+        <figcaption>Fresh teacher-depth MSE for each editor variant. The simple shared edit is about as good as the conditioned and dictionary variants, so extra complexity does not reliably help.</figcaption>
+      </figure>
+      <figure>
+        <img loading="lazy" src="01_intrinsic/experiments/intrinsics/assets/segmentation-probe/unseen_120.png" alt="Linear segmentation probe on frozen latents">
+        <figcaption>Separate linear probe (no decoder edit), columns: RGB input, teacher segmentation, probe prediction. Coarse regions are recovered, which shows that the latent contains semantic information.</figcaption>
+      </figure>
+    </div>
+  </div><div class="sub">
+    <h3 id="p1-bias">Is there a systematic bias in the spherical latent space?</h3>
+    <p>SE2 projects the encoder output onto the sphere without first subtracting its mean. If all encoder outputs share a common component, every image latent lands in a narrow cone around one direction. We encoded 49 diverse animal images (98,304-dimensional latents) and compared them with the model's own sampling prior, which is close to isotropic (equally spread in all directions).</p>
+    <div class="tablewrap"><table>
+      <tr><th>Measure</th><th class="num">Encoded images</th><th class="num">Noise prior</th><th class="num">Isotropic ideal</th></tr>
+      <tr><td>Mean pairwise cosine (distinct images)</td><td class="num">+0.69</td><td class="num">+0.00</td><td class="num">~0.003</td></tr>
+      <tr><td>Mean-direction energy (0 = isotropic, 1 = cone)</td><td class="num">0.836</td><td class="num">0.143</td><td class="num">0</td></tr>
+      <tr><td>Variance in a single direction</td><td class="num">70%</td><td class="num">2.1%</td><td class="num">—</td></tr>
+      <tr><td>… after removing that direction</td><td class="num">8.4%</td><td class="num">—</td><td class="num">—</td></tr>
+    </table></div>
+    <p><b>The bias is real, large and mostly content-free.</b> Decoding the bias direction alone gives a faint, generic "animal-on-ground" ghost. If we remove that direction, every image stays recognizable: reconstruction quality drops only from 20.0 to 17.0 dB. Random points on the sphere decode to junk, so coherent images only exist inside the cone. The bias comes from the frozen DINOv3 encoder (its last block). Even gray or noise inputs land in the cone.</p>
+    <figure>
+      <img loading="lazy" src="01_intrinsic/latent_bias/samples/results/montage_latent_probe.jpg" alt="Decoding the latent space directly">
+      <figcaption>Rows, top to bottom: the decoded bias direction, random sphere points, encoded images, and encoded images with the bias removed. Rows 3 and 4 look almost the same, which is why the big shared direction is called a content-free "pedestal".</figcaption>
+    </figure>
+    <div class="callout">
+      <p><b>Why it matters.</b> Raw cosine similarity in this space is inflated by the shared direction. Image-to-image cosines are about 0.7–0.9 mainly because of the bias. When the round-trip scores below are re-measured with the bias removed, the "content-only" cosine is only 0.23–0.61.</p>
+    </div>
+
+    <h4>Fixing the A&rarr;B&rarr;A prior drift</h4>
+    <p>An SE2 class edit (for example lion&nbsp;&rarr;&nbsp;zebra) repaints the <i>whole</i> scene. This happens because both the noise injection and the class label act on every token. The table lists the fixes we tried, scored by the bias-removed round-trip content cosine on held-out lions.</p>
+    <div class="tablewrap"><table>
+      <tr><th>Method</th><th>Mask at inference?</th><th class="num">Round-trip cos</th><th>Verdict</th></tr>
+      <tr><td>Baseline: plain <code>edit()</code></td><td>—</td><td class="num">0.24</td><td>prior drifts; scene repainted</td></tr>
+      <tr><td>Tier 1: latent token-masking (rembg mask)</td><td>yes</td><td class="num">0.83</td><td>works, but needs a mask</td></tr>
+      <tr><td>Tier 3: cycle-consistency LoRA</td><td>no</td><td class="num">0.36</td><td>real gain, but A&rarr;B under-edits</td></tr>
+      <tr><td>Tier 4: cycle + foreground distillation LoRA</td><td>no</td><td class="num">0.35</td><td>plateaus; background still drifts</td></tr>
+      <tr><td>Tier 5: spatial-conditioning gate</td><td>no</td><td class="num">0.25</td><td>failed</td></tr>
+      <tr class="best"><td>Tier 6: learned latent-masking (~66K-param gate)</td><td>no</td><td class="num">0.73</td><td>the fix</td></tr>
+    </table></div>
+    <p class="small muted">Tier 6 was trained on only 20 lion images of one class. Its gate learned the lion silhouette from the latent alone (gate loss 0.52 &rarr; 0.07). With a separate segmentation-controlled round trip on 5 examples, the content cosine is +0.75 (versus +0.23 uncontrolled). Where the rembg mask was poor, part of that score comes from copying the original image.</p>
+    <figure>
+      <img loading="lazy" src="01_intrinsic/latent_bias/prior_roundtrip_fix/figures/tier6_learned_mask_lion.png" alt="Tier 6 learned latent-masking on a lion">
+      <figcaption>Tier 6 on a held-out lion. Panel 3 is the base model's round trip, which drifts to a new scene. The Tier-6 results keep the original rock and grass and return a lion. The last panel is the gate the model predicted from the latent, with no mask given at inference.</figcaption>
+    </figure>
+  </div><div class="sub">
+    <h3 id="p1-roundtrip">Does the content code survive an A&rarr;B&rarr;A class round trip?</h3>
+    <p>The SE2 encoder ignores class labels, so <code>z = enc(x)</code> is a content code (identity, pose, background). An edit encodes <code>x</code>, rotates it toward noise by <code>edit_angle</code>, and decodes it conditioned on a target class. We edit each of 10 real animal photos to a different class B and then back to A. We compare the latent with the original using cosine similarity, and the pixels using PSNR. A single direct edit to A serves as the reference.</p>
+    <div class="tablewrap"><table>
+      <tr><th class="num">Edit angle</th><th class="num">One-way cos(z0, z_B)</th><th class="num">Round-trip cos(z0, z_ABA)</th><th class="num">Direct cos(z0, z_AA)</th><th class="num">PSNR ABA / AA (dB)</th></tr>
+      <tr><td class="num">20°</td><td class="num">0.897</td><td class="num">0.846</td><td class="num">0.896</td><td class="num">12.1 / 14.6</td></tr>
+      <tr><td class="num">40°</td><td class="num">0.898</td><td class="num">0.852</td><td class="num">0.895</td><td class="num">11.7 / 14.0</td></tr>
+      <tr><td class="num">60°</td><td class="num">0.888</td><td class="num">0.848</td><td class="num">0.888</td><td class="num">10.8 / 13.5</td></tr>
+      <tr><td class="num">85°</td><td class="num">0.774</td><td class="num">0.811</td><td class="num">0.842</td><td class="num">9.2 / 9.3</td></tr>
+    </table></div>
+    <ul class="tight">
+      <li>At low to moderate edit strength, switching to a different class barely moves the content code (cos about 0.89, the same as a same-class edit).</li>
+      <li>At 85°, the return trip pulls the code back up from 0.774 to 0.811. Every row except tabby&rarr;zebra&rarr;tabby comes back to the right animal in the original pose.</li>
+      <li>A double edit is not free. The round trip scores about 0.04–0.05 cosine and 2–4 dB below a single direct edit.</li>
+    </ul>
+    <div class="callout">
+      <p><b>Caveat.</b> These are raw cosines. As Section 2 shows, the latent bias inflates them. With the bias removed, the round-trip content cosine is much lower (0.23–0.61).</p>
+    </div>
+    <div class="grid2">
+      <figure>
+        <img loading="lazy" src="01_intrinsic/roundtrip_prior/samples/results/montage_ang85.jpg" alt="Round-trip montage at 85 degrees">
+        <figcaption>All 10 images at 85°. Columns: input, &rarr;B, back to A (round trip), &rarr;A direct. The tabby row is the one clear failure: the cat is lost on the way back.</figcaption>
+      </figure>
+      <figure>
+        <img loading="lazy" src="01_intrinsic/roundtrip_prior/samples/results/row_03_lion_to_giant_panda_ang85.jpg" alt="Lion to panda to lion">
+        <figcaption>Lion &rarr; panda &rarr; lion. Columns as on the left. The rocks carry through both edits and a lion comes back, but its pose and background still differ from the input. That remaining drift is what the fixes in Section 2 address.</figcaption>
+      </figure>
+    </div>
+  </div>
+  <details class="howto"><summary>How to run and detailed documentation</summary>
+    <h4>How to run</h4>
+    <p>Run from the repository root (the shared <code>sphere</code> package and <code>workspace/</code> live there). Training and probes need a CUDA environment and the Sphere2 base ImageNet 256px checkpoint.</p>
+    <pre><code># intrinsics / follow-up
+python 01_intrinsic/experiments/intrinsics/reproduce.py verify     # stdlib only: check ledger + figures
+PYTHONPATH=01_intrinsic python -m experiments.intrinsics.traverse --help
+PYTHONPATH=01_intrinsic python -m pytest 01_intrinsic/experiments
+
+# latent bias
+PYTHONPATH=$PWD python 01_intrinsic/latent_bias/latent_bias.py \
+    --exp_dir workspace/experiments/sphere2-base-imagenet-256px \
+    --items   01_intrinsic/latent_bias/items.json \
+    --out_dir workspace/latent_bias/out
+
+# A-&gt;B-&gt;A round trip
+PYTHONPATH=$PWD python 01_intrinsic/roundtrip_prior/roundtrip_prior.py \
+    --exp_dir workspace/experiments/sphere2-base-imagenet-256px \
+    --items   01_intrinsic/roundtrip_prior/items.json \
+    --out_dir workspace/roundtrip/out_a85_s4 \
+    --forward_steps 4 --edit_angle 85 --dino_act silu</code></pre>
+    <p class="small muted">See the <a href="https://github.com/kaousheik-26/cmsc673-sphere-encoder/blob/main/01_intrinsic/README.md">01_intrinsic README</a> for the full list of entry points and the external data the 66-run follow-up needs.</p>
+
+    <h4>Detailed documentation</h4>
+    <div class="btns">
+      <a class="btn" href="https://github.com/kaousheik-26/cmsc673-sphere-encoder/blob/main/01_intrinsic/experiments/intrinsics/README.md">Intrinsics README</a>
+      <a class="btn" href="https://github.com/kaousheik-26/cmsc673-sphere-encoder/blob/main/01_intrinsic/experiments/intrinsics/FINAL_REPORT.md">Original report</a>
+      <a class="btn" href="https://github.com/kaousheik-26/cmsc673-sphere-encoder/blob/main/01_intrinsic/experiments/followup/FOLLOWUP_FINDINGS.md">Follow-up findings</a>
+      <a class="btn" href="https://github.com/kaousheik-26/cmsc673-sphere-encoder/blob/main/01_intrinsic/experiments/followup/FOLLOWUP_METRICS.csv">Metrics CSV</a>
+      <a class="btn" href="https://github.com/kaousheik-26/cmsc673-sphere-encoder/blob/main/01_intrinsic/experiments/intrinsics/assets/README.md">All 20 figures</a>
+      <a class="btn" href="https://github.com/kaousheik-26/cmsc673-sphere-encoder/blob/main/01_intrinsic/latent_bias/README.md">Latent-bias README</a>
+      <a class="btn" href="https://github.com/kaousheik-26/cmsc673-sphere-encoder/blob/main/01_intrinsic/latent_bias/experiments/README.md">Follow-up experiments</a>
+      <a class="btn" href="https://github.com/kaousheik-26/cmsc673-sphere-encoder/blob/main/01_intrinsic/latent_bias/prior_roundtrip_fix/README.md">Round-trip fix README</a>
+      <a class="btn" href="https://github.com/kaousheik-26/cmsc673-sphere-encoder/blob/main/01_intrinsic/latent_bias/metrics/bias_stats.json">bias_stats.json</a>
+      <a class="btn" href="https://github.com/kaousheik-26/cmsc673-sphere-encoder/blob/main/01_intrinsic/roundtrip_prior/README.md">Round-trip README</a>
+      <a class="btn" href="https://github.com/kaousheik-26/cmsc673-sphere-encoder/tree/main/01_intrinsic/roundtrip_prior/metrics">Per-angle metrics (JSON)</a>
+    </div>
+  </details>
+</section>
+<section id="p2" class="study">
+  <div class="study-num">Study 2</div>
+  <h2>Image restoration</h2>
+  <p class="question">Can a pretrained Sphere Encoder repair blurred, noisy, hazy or overexposed images?</p>
+  <p>Yes, without any restoration training. Looping <em>encode → add a little latent noise → decode</em>, with a data-consistency
+      “anchor” for damage that hides information in a known way (blur, haze, clipping), beats the damaged input at every strength we tested.
+      A one-step fix that subtracts an average “damage direction” in latent space is the best method we have for noise and overexposure.
+      The same trick does <strong>not</strong> clean up Gaussian-splatting artifacts with the available checkpoint.</p>
+  <div class="btns"><a class="btn solid" href="02_image_restoration/inverse/index.html">Full interactive results page</a> <a class="btn" href="https://github.com/kaousheik-26/cmsc673-sphere-encoder/blob/main/02_image_restoration/inverse/README.md">User guide &amp; all tables (README)</a> <a class="btn" href="https://github.com/kaousheik-26/cmsc673-sphere-encoder/tree/main/02_image_restoration">Code</a></div>
+  <div class="sub">
+    <h3 id="p2-method">Method</h3>
+    <p>All experiments use the <code>sphere2-large-flowers-512px</code> checkpoint on Flowers-102 and report PSNR (dB, higher is better) /
+      LPIPS (lower is better) against the clean image, on 32 validation images unless noted.</p>
+    <div class="cards">
+      <div class="card"><div class="body">
+        <h4>Restoration loop, no anchor</h4>
+        <p>Start from the damaged image and repeat encode → add a little noise to the latent → decode.</p>
+      </div></div>
+      <div class="card"><div class="body">
+        <h4>Restoration loop, anchored</h4>
+        <p>After every decode, a closed-form data-consistency step (from SP³):
+          <code>x ← argmin μ‖A(x) − y‖² + ‖x − decoded‖²</code>, where <code>y</code> is the damaged image and <code>A</code> the known damage.
+          The model can fill in what the damage erased but cannot change what the input still shows.</p>
+      </div></div>
+      <div class="card"><div class="body">
+        <h4>One-step latent fix</h4>
+        <p>Encode the damaged image, subtract α × the average latent shift that this damage causes (estimated from 64 clean/damaged training pairs, no training),
+          decode once. Needs only the damage <em>type</em>.</p>
+      </div></div>
+    </div>
+    <h4>The four damages</h4>
+    <div class="tablewrap"><table>
+      <tr><th>Task</th><th>Strength</th><th>What the damage is</th></tr>
+      <tr><td>Blur</td><td>Gaussian std 2 to 12px</td><td>Fine detail erased, shapes intact</td></tr>
+      <tr><td>Noise</td><td>Gaussian std 0.1 to 0.5 (pixels in [0, 1])</td><td>Grain over every pixel</td></tr>
+      <tr><td>Haze</td><td>densest patch keeps 50% to 10% of the image</td><td>Patchy synthetic white haze + sensor noise std 0.02</td></tr>
+      <tr><td>Too bright</td><td>exposure ×1.5 to ×4</td><td>Brightness multiplied, then clipped at white + sensor noise std 0.01</td></tr>
+    </table></div>
+  </div><div class="sub">
+    <h3 id="p2-loop">Restoration loop: results at a glance</h3>
+    <p>Best result at the heaviest strength tested (PSNR / LPIPS, 32 validation images).</p>
+    <div class="tablewrap"><table>
+      <tr><th>Damage</th><th>Use the anchor?</th><th>Ideal passes</th><th>Heaviest tested</th><th class="num">Damaged</th><th class="num">Best result</th></tr>
+      <tr><td>Blur</td><td><strong>yes</strong>, weight 1000</td><td>3, up to 5 or 6 for heavy blur</td><td>12px</td><td class="num">19.9 / 0.629</td><td class="num">22.2 / 0.362</td></tr>
+      <tr><td>Noise</td><td><strong>no</strong>, it hurts</td><td>1</td><td>std 0.5</td><td class="num">9.2 / 1.457</td><td class="num">17.2 / 0.372</td></tr>
+      <tr><td>Haze</td><td><strong>yes</strong>, weight 25</td><td>2 to 5</td><td>densest 10%</td><td class="num">11.3 / 0.366</td><td class="num">28.2 / 0.254</td></tr>
+      <tr><td>Too bright</td><td><strong>yes</strong>, weight 10</td><td>1 or 2</td><td>×4</td><td class="num">7.0 / 0.563</td><td class="num">17.8 / 0.355</td></tr>
+    </table></div>
+    <ul class="tight">
+      <li><strong>Anchor or not.</strong> The anchor helps when the damage erases or hides information in a known way (blur, haze, clipping). Noise corrupts every pixel equally, so the anchor just mixes noise back in.</li>
+      <li><strong>Blur needs the anchor.</strong> Without it, PSNR falls 4 to 8 dB <em>below</em> the blurred input and the flower turns into a different one. Light blur comes back nearly perfect (34.8 dB at 2px).</li>
+      <li><strong>Number of passes.</strong> Without the anchor every pass drifts toward “a typical flower”, so the first pass is (almost) always best. With the anchor the curve improves, flattens and never collapses; most of the gain comes by pass 3.</li>
+      <li><strong>Haze:</strong> undoing the known haze by formula, with no model, already gives 27 to 31 dB; the anchored loop adds +0.3 dB at 50% to +1.3 dB at 10% by cleaning up amplified sensor noise.</li>
+      <li><strong>Limits.</strong> All gains shrink as damage grows. Clipped colors can’t be recovered by the loop: a blown-out pink flower comes back white.</li>
+    </ul>
+    <figure>
+      <img loading="lazy" src="02_image_restoration/inverse/figures/deblur_12.jpg" alt="Blur 12px: clean, damaged, no-anchor loop and anchored loop on 10 validation flowers">
+      <figcaption>Blur 12px, the heaviest setting. Compare the no-anchor columns (sharp but a different flower) with the anchored loop, which keeps the input’s shapes and colors. Each tile is labeled with its PSNR / LPIPS.</figcaption>
+    </figure>
+  </div><div class="sub">
+    <h3 id="p2-latent-fix">One-step latent fix</h3>
+    <p>Each damage moves an image’s latent in a partly shared direction (for blur, noise and haze, one image’s shift lines up with the average shift of the others by about 0.24 to 0.37 cosine).
+      Subtracting that direction once (α = 1 for blur, 1.5 for the rest) and decoding gives:</p>
+    <div class="tablewrap"><table>
+      <tr><th>Damage (heaviest)</th><th class="num">Damaged</th><th class="num">Encode, decode</th><th class="num">Encode, subtract, decode</th><th class="num">Best restoration loop</th></tr>
+      <tr><td>Blur 12px</td><td class="num">19.9 / 0.629</td><td class="num">16.8 / 0.517</td><td class="num">17.0 / 0.406</td><td class="num"><strong>22.2 / 0.362</strong> (anchored)</td></tr>
+      <tr><td>Noise std 0.5</td><td class="num">9.2 / 1.457</td><td class="num">17.3 / 0.365</td><td class="num"><strong>18.3 / 0.312</strong></td><td class="num">17.2 / 0.372 (1 pass)</td></tr>
+      <tr><td>Haze, densest 10%</td><td class="num">11.3 / 0.366</td><td class="num">18.0 / 0.254</td><td class="num">19.0 / <strong>0.229</strong></td><td class="num"><strong>28.2</strong> / 0.254 (anchored)</td></tr>
+      <tr><td>Too bright ×4</td><td class="num">7.0 / 0.563</td><td class="num">16.6 / 0.331</td><td class="num"><strong>18.1 / 0.310</strong></td><td class="num">17.8 / 0.355 (anchored)</td></tr>
+    </table></div>
+    <ul class="tight">
+      <li><strong>Too bright and noise:</strong> the one-step fix is the best method on both metrics, and blown-out flowers get their color back.</li>
+      <li><strong>Haze:</strong> best LPIPS of all methods, but PSNR is far below the anchored loop because brightness and colors don’t match exactly.</li>
+      <li><strong>Blur:</strong> looks sharp but isn’t the right image; PSNR falls below the blurred input.</li>
+      <li><strong>Unknown strength is fine.</strong> A direction averaged over random strengths gets almost all of the benefit of an oracle direction built at each image’s true strength. Building it from all 7,169 training images instead of 64 changes nothing (within 0.03 dB and 0.002 LPIPS): the limit is the method, not the estimate.</li>
+    </ul>
+    <figure>
+      <img loading="lazy" src="02_image_restoration/inverse/figures/direct_fix.jpg" alt="One-step latent fix on blur, noise, haze and overexposure">
+      <figcaption>Encode, subtract the damage direction once, decode. Look at the “Too bright ×4” columns: the flowers’ colors come back from almost pure white. In the blur columns the result is sharp but drifts from the original.</figcaption>
+    </figure>
+    <figure>
+      <img loading="lazy" src="02_image_restoration/inverse/figures/random_deblur.jpg" alt="One-step fix for blur at random, unknown strengths">
+      <figcaption>Blur at random, unknown strengths (2 to 12px). Blur is the one damage where the choice of direction matters: the heaviest-strength direction oversharpens mild blur, the random-strength direction does not.</figcaption>
+    </figure>
+  </div><div class="sub">
+    <h3 id="p2-baselines">Comparison with all-in-one restoration models</h3>
+    <p>Our two methods next to PromptIR, DA-CLIP and InstructIR, at 256px on the same 32 validation images (flowers 256px checkpoint; blur halved to 2 and 6px).
+      PSNR / LPIPS; bold is the lowest LPIPS per row.</p>
+    <div class="tablewrap"><table>
+      <tr><th>Damage</th><th class="num">Damaged</th><th class="num">Undo, no model</th><th class="num">Ours: loop</th><th class="num">Ours: one-step</th><th class="num">PromptIR</th><th class="num">DA-CLIP</th><th class="num">InstructIR</th></tr>
+      <tr><td>Blur 2px</td><td class="num">24.9 / 0.353</td><td></td><td class="num"><strong>29.0 / 0.070</strong></td><td class="num">20.1 / 0.138</td><td class="num">24.0 / 0.350</td><td class="num">24.9 / 0.303</td><td class="num">26.7 / 0.246</td></tr>
+      <tr><td>Blur 6px</td><td class="num">20.0 / 0.617</td><td></td><td class="num"><strong>22.3 / 0.266</strong></td><td class="num">17.1 / 0.366</td><td class="num">19.5 / 0.610</td><td class="num">20.5 / 0.577</td><td class="num">20.6 / 0.587</td></tr>
+      <tr><td>Noise 0.2</td><td class="num">15.0 / 0.789</td><td></td><td class="num">17.3 / 0.262</td><td class="num">18.8 / 0.201</td><td class="num">28.4 / 0.112</td><td class="num">26.3 / <strong>0.093</strong></td><td class="num">28.4 / 0.104</td></tr>
+      <tr><td>Noise 0.5</td><td class="num">9.2 / 1.333</td><td></td><td class="num">13.7 / 0.542</td><td class="num">14.7 / <strong>0.456</strong></td><td class="num">18.1 / 0.585</td><td class="num">12.3 / 1.265</td><td class="num">18.1 / 0.705</td></tr>
+      <tr><td>Haze 30%</td><td class="num">13.8 / 0.175</td><td class="num">29.8 / 0.095</td><td class="num"><strong>30.2 / 0.089</strong></td><td class="num">19.3 / 0.148</td><td class="num">14.1 / 0.130</td><td class="num">15.4 / 0.160</td><td class="num">20.6 / 0.109</td></tr>
+      <tr><td>Haze 10%</td><td class="num">11.6 / 0.262</td><td class="num">26.8 / 0.146</td><td class="num"><strong>27.9 / 0.130</strong></td><td class="num">18.6 / 0.163</td><td class="num">11.8 / 0.208</td><td class="num">13.0 / 0.226</td><td class="num">17.1 / 0.168</td></tr>
+      <tr><td>Too bright ×2</td><td class="num">11.0 / 0.232</td><td class="num">17.3 / 0.215</td><td class="num"><strong>24.5 / 0.102</strong></td><td class="num">20.2 / 0.151</td><td class="num">11.1 / 0.229</td><td class="num">11.2 / 0.240</td><td class="num">10.9 / 0.265</td></tr>
+      <tr><td>Too bright ×4</td><td class="num">7.0 / 0.492</td><td class="num">10.9 / 0.490</td><td class="num">17.3 / 0.282</td><td class="num">17.3 / <strong>0.246</strong></td><td class="num">7.0 / 0.484</td><td class="num">7.1 / 0.493</td><td class="num">7.4 / 0.486</td></tr>
+      <tr><td><strong>Seconds per image</strong></td><td></td><td class="num">0.000</td><td class="num">0.019</td><td class="num">0.007</td><td class="num">0.084</td><td class="num">2.3</td><td class="num">0.016</td></tr>
+    </table></div>
+    <div class="callout">
+      <p><strong>Fair reading.</strong> Our loop is told the exact damage; the one-step fix and InstructIR know only its type; PromptIR and DA-CLIP know nothing.
+        None of these models was trained on this exact damage (the baselines saw motion blur, real haze and no overexposure, on general photos), while our model was trained on Flowers-102, the same kind of images as the test set.
+        Noise at std 0.2 is squarely in the baselines’ training range, and there they win clearly.</p>
+    </div>
+    <ul class="tight">
+      <li><strong>Blur:</strong> our anchored loop is best on both metrics; the all-in-one models barely change Gaussian blur.</li>
+      <li><strong>Noise:</strong> baselines win at std 0.2; at std 0.5 our one-step fix has the best LPIPS and DA-CLIP breaks down.</li>
+      <li><strong>Haze:</strong> our anchored loop is best but is told the haze map; among the others InstructIR wins at 30%, our one-step fix at 10%.</li>
+      <li><strong>Too bright:</strong> our methods win clearly; no baseline handles overexposure.</li>
+      <li><strong>Speed:</strong> faster than PromptIR, about as fast as InstructIR, 120 to 340 times faster than DA-CLIP (one RTX A5000).</li>
+    </ul>
+    <div class="grid2">
+      <figure>
+        <img loading="lazy" src="02_image_restoration/inverse/figures/baselines_overexpose.jpg" alt="Too bright x4: ours versus PromptIR, DA-CLIP and InstructIR">
+        <figcaption>Too bright ×4. The three baselines leave the image blown out; both of our methods bring back plausible colors (the anchored loop can leave magenta streaks where only some channels clipped).</figcaption>
+      </figure>
+      <figure>
+        <img loading="lazy" src="02_image_restoration/inverse/figures/baselines_denoise.jpg" alt="Noise std 0.5: ours versus PromptIR, DA-CLIP and InstructIR">
+        <figcaption>Noise std 0.5, beyond the baselines’ training range. Compare how much grain each method leaves and how much detail it invents.</figcaption>
+      </figure>
+    </div>
+  </div><div class="sub">
+    <h3 id="p2-splat">Gaussian-splat artifacts: a go/no-go check (no-go)</h3>
+    <p>Could the one-step fix also clean up artifacts of a Gaussian splat trained from a few photos? Splats of the 9 mip-NeRF 360 scenes were trained from 6, 12 and all training photos,
+      the 246 held-out test views rendered, and each render compared with the real photo through the <code>sphere2-large-imagenet-512px</code> checkpoint.
+      The direction for each scene comes from the <em>other</em> scenes.</p>
+    <div class="tablewrap"><table>
+      <tr><th>Training photos</th><th class="num">Render</th><th class="num">Angle to the photo</th><th class="num">Shared across scenes</th><th class="num">Encode, decode</th><th class="num">One-step fix</th><th class="num">Residual fix</th></tr>
+      <tr><td>6</td><td class="num">15.8 / 0.423</td><td class="num">26.8°</td><td class="num">0.39</td><td class="num">15.0 / 0.491</td><td class="num">15.2 / 0.487</td><td class="num">15.5 / 0.426</td></tr>
+      <tr><td>12</td><td class="num">19.5 / 0.300</td><td class="num">18.7°</td><td class="num">0.33</td><td class="num">16.9 / 0.405</td><td class="num">16.9 / 0.404</td><td class="num">19.1 / 0.301</td></tr>
+      <tr><td>all</td><td class="num">28.1 / 0.140</td><td class="num">8.5°</td><td class="num">0.20</td><td class="num">18.7 / 0.309</td><td class="num">18.6 / 0.313</td><td class="num">27.5 / 0.140</td></tr>
+    </table></div>
+    <p>The artifacts do shift the latent in a shared direction, about as consistently as known damage. But subtracting it changes the decoded image by at most 0.11 dB and 0.005 LPIPS,
+      while decoding at all costs 0.8 to 9.4 dB against the render: the ImageNet model reconstructs these photos at only 18.9 dB. <strong>Verdict: no-go with this checkpoint</strong>;
+      a model whose reconstruction is better than the renders would be needed first.</p>
+  </div>
+  <details class="howto"><summary>How to run and detailed documentation</summary>
+    <h4>How to run</h4>
+    <p>From the repository root, after the setup in the README (checkpoint and Flowers-102 under <code>workspace/</code>, gated DINOv3 access):</p>
+<pre><code>python 02_image_restoration/inverse/serve.py              # results page at http://localhost:8000
+python 02_image_restoration/inverse/run_inverse.py --help # every script prints its options
+python 02_image_restoration/inverse/shift_direct.py       # one-step latent fix
+python 02_image_restoration/baselines/compare.py          # comparison with baselines (256px)
+python -m pytest 02_image_restoration                     # unit tests (CPU only, no checkpoint)</code></pre>
+    <h4>Detailed documentation</h4>
+    <ul class="tight">
+      <li><a href="https://github.com/kaousheik-26/cmsc673-sphere-encoder/blob/main/02_image_restoration/README.md">02_image_restoration/README.md</a> — folder overview</li>
+      <li><a href="https://github.com/kaousheik-26/cmsc673-sphere-encoder/blob/main/02_image_restoration/inverse/README.md">inverse/README.md</a> — full user guide: every table, setup, exact reproduction commands, project layout</li>
+      <li><a href="02_image_restoration/inverse/index.html">inverse/index.html</a> — results page with charts and a tab per approach</li>
+    </ul>
+  </details>
+</section>
+<section id="p3" class="study">
+  <div class="study-num">Study 3</div>
+  <h2>3D visualization</h2>
+  <p class="question">Can the SE2 image latent be used for 3D: new views and 3D objects?</p>
+  <p>Yes, if we train small models that work inside the frozen SE2 latent. A camera adapter turns one photo
+      into new views and a 3D Gaussian splat (18.83 dB PSNR on 100 held-out objects, vs 14.49 dB for copying the photo).
+      A scene model renders new views from 2 posed images and beats the released LVSM on 250 held-out DL3DV scenes
+      (18.45 vs 16.98 dB). A second sphere encoder generates 12 consistent views of an object from a caption, but it is
+      still clearly behind real objects on text match and 3D consistency.</p>
+  <div class="btns"><a class="btn solid" href="https://github.com/kaousheik-26/cmsc673-sphere-encoder/blob/main/03_3d_visualization/se3d/README.md">se3d README</a> <a class="btn" href="https://github.com/kaousheik-26/cmsc673-sphere-encoder/blob/main/03_3d_visualization/se3d/results/README.md">All results</a></div>
+  <div class="sub">
+    <h3 id="p3-overview">Setup and headline results</h3>
+    <p>Sphere Encoder 2 (SE2) turns a 256 × 256 image into a latent of 16 × 16 = 256 tokens × 384 channels on a sphere,
+      and its decoder turns such a latent back into an image. We keep the SE2 encoder frozen and learn small models that
+      work <em>inside this latent</em>. Every number below is measured on test data the models never saw in training.</p>
+    <div class="tablewrap"><table>
+      <tr><th>Task</th><th>Input → output</th><th>Test set</th><th>Ours</th><th>Reference</th></tr>
+      <tr><td>1 · One image → 3D object</td><td>one photo + any camera → that view, then a 3D Gaussian splat</td><td>100 held-out GSO objects</td><td>PSNR 18.83 dB, LPIPS 0.157 (3DGS: 18.99 / 0.162)</td><td>copy the input photo: 14.49 / 0.233</td></tr>
+      <tr><td>2 · Scene from 2 views</td><td>2 posed images + a new camera → the new view</td><td>250 held-out DL3DV scenes</td><td>PSNR 18.45 dB, LPIPS 0.319</td><td>released LVSM: 16.98 / 0.450</td></tr>
+      <tr><td>3 · Text → 3D object</td><td>a caption → 12 consistent views, then a 3D Gaussian splat</td><td>2,000 held-out captions (200 scored in full)</td><td>text match 38.0%, KID 0.09, 3DGS held-out LPIPS 0.202</td><td>real objects: 65.0%, 0.00, 0.127</td></tr>
+    </table></div>
+    <p class="small muted">PSNR in dB, higher is better. LPIPS is LPIPS-vgg, lower is better. 3DGS = a 3D Gaussian splat fitted
+      to the predicted views. 3DGS held-out LPIPS = fit the splat on 8 of the 12 generated views, render the other 4 and compare;
+      lower means more 3D-consistent views. KID = Kernel Inception Distance on DINOv3 features against real objects; lower is more realistic.</p>
+  </div><div class="sub">
+    <h3 id="p3-one-image">One image → 3D object</h3>
+    <p>A camera adapter (a 60.6M-parameter transformer) moves the SE2 latent of <strong>one input photo</strong> to any new
+      camera, and the frozen SE2 decoder renders the new view. Each token gets the Plücker rays of its patch, and attention
+      uses PRoPE, so scores depend only on the relative pose of two views. The output head starts at zero, so before
+      training the adapter just copies the photo and training learns only the change. Only the adapter is trained; the SE2
+      encoder and decoder are never changed. For a 3D result, the adapter predicts 360 views (5 elevation rings × 72
+      azimuths) and a Gaussian splat is fitted to them.</p>
+    <p>Trained on 9,991 Objaverse objects + 728 GSO training objects; tested on 100 held-out GSO objects. Scores are the
+      mean over a 120-frame 360° camera path at 25° elevation, compared with renders of the true mesh.</p>
+    <div class="tablewrap"><table>
+      <tr><th></th><th class="num">PSNR / SSIM / LPIPS, all 100</th><th class="num">PSNR / SSIM / LPIPS, best 20</th></tr>
+      <tr><td>copy input (lower bound)</td><td class="num">14.49 / 0.768 / 0.233</td><td class="num">15.18 / 0.849 / 0.150</td></tr>
+      <tr class="best"><td>ours, direct (adapter views decoded by SE2)</td><td class="num">18.83 / 0.827 / 0.157</td><td class="num">21.86 / 0.909 / 0.071</td></tr>
+      <tr class="best"><td>ours, 3DGS of our views</td><td class="num">18.99 / 0.834 / 0.162</td><td class="num">22.27 / 0.916 / 0.070</td></tr>
+    </table></div>
+    <div class="grid3">
+      <figure>
+        <video controls preload="metadata" muted playsinline src="03_3d_visualization/se3d/results/one_image_to_3d/best20/05_Mens_Gold_Cup_ASV_Dress_Casual_Venetian_in_Dark_Brown_Leather.mp4"></video>
+        <figcaption>Leather shoe (direct 22.68 dB / 0.064). Panels: input photo · true view · ours (direct) · ours (3DGS). Watch the back of the shoe, which the photo never shows.</figcaption>
+      </figure>
+      <figure>
+        <video controls preload="metadata" muted playsinline src="03_3d_visualization/se3d/results/one_image_to_3d/best20/00_Razer_Naga_MMO_Gaming_Mouse.mp4"></video>
+        <figcaption>Gaming mouse (direct 21.11 dB / 0.053; copy input 12.73 / 0.143). Same panel order.</figcaption>
+      </figure>
+      <figure>
+        <video controls preload="metadata" muted playsinline src="03_3d_visualization/se3d/results/one_image_to_3d/best20/06_Diamond_Visions_Scissors_Red.mp4"></video>
+        <figcaption>Red scissors (direct 22.09 dB / 0.068). A thin object: compare how the 3DGS panel keeps the blades in place.</figcaption>
+      </figure>
+    </div>
+    <p class="small muted">These are among the best 20 of the 100 test objects (lowest LPIPS of the direct views); the averages above
+      are the honest overall picture. All 20 videos: <a href="https://github.com/kaousheik-26/cmsc673-sphere-encoder/blob/main/03_3d_visualization/se3d/results/one_image_to_3d/README.md">one_image_to_3d/README.md</a>.</p>
+  </div><div class="sub">
+    <h3 id="p3-scene">Scene from 2 posed views (DL3DV)</h3>
+    <p>An LVSM-style decoder-only transformer, started from the released LVSM weights, predicts the <strong>SE2 latent of a
+      new view</strong> of a scene from <strong>2 posed input images</strong>; a new latent head maps its output tokens to
+      SE2 tokens and the SE2 decoder turns them into the image. The final model fine-tunes the transformer and the SE2
+      decoder together. Trained on 9,649 DL3DV-10K scenes at 256 × 256; tested on 250 held-out scenes (2 samples per scene,
+      inputs 60 frames apart, 6 target views between them).</p>
+    <div class="tablewrap"><table>
+      <tr><th>method</th><th class="num">PSNR (dB) ↑</th><th class="num">LPIPS ↓</th></tr>
+      <tr class="best"><td>ours: transformer + fine-tuned SE2 decoder (final, 30K joint steps)</td><td class="num">18.45</td><td class="num">0.319</td></tr>
+      <tr><td>ours: transformer only, released SE2 decoder (100K steps)</td><td class="num">18.15</td><td class="num">0.331</td></tr>
+      <tr><td>LVSM released (pixels)</td><td class="num">16.98</td><td class="num">0.450</td></tr>
+      <tr><td>copy the nearer input</td><td class="num">12.50</td><td class="num">0.545</td></tr>
+      <tr><td>SE2 re-draw of the true view (reference ceiling)</td><td class="num">20.40</td><td class="num">0.221</td></tr>
+    </table></div>
+    <p class="small muted">"SE2 re-draw" encodes and decodes the true target view with SE2: the best a model that predicts SE2
+      latents with this decoder can do. On average we beat LVSM, but not on every scene: among our 20 best scenes LVSM is
+      ahead on several of them (for example −7.7 dB on one).</p>
+    <div class="grid2">
+      <figure>
+        <video controls preload="metadata" muted playsinline src="03_3d_visualization/se3d/results/scene_two_views/trajectories/scene_00.mp4"></video>
+        <figcaption>New camera paths from the same 2 input images (final model): input 1 · input 2 · path · pan · dolly · orbit · spiral.
+          Training only asked for views between the two inputs, so pan, dolly, orbit and spiral test extrapolation. One of our best scenes (standard test: ours 31.2 dB, LVSM 32.1 dB).</figcaption>
+      </figure>
+      <figure>
+        <video controls preload="metadata" muted playsinline src="03_3d_visualization/se3d/results/scene_two_views/trajectories/scene_04.mp4"></video>
+        <figcaption>Same layout on a scene where we beat LVSM by a large margin (standard test: ours 19.5 dB, LVSM 11.2 dB).</figcaption>
+      </figure>
+    </div>
+    <figure>
+      <video controls preload="metadata" muted playsinline src="03_3d_visualization/se3d/results/scene_two_views/scenes/u40.mp4"></video>
+      <figcaption>Along the scene's real camera path (transformer-only model): input 1 · input 2 · true view · ours · LVSM.
+        Here ours scores 22.7 dB / 0.238 and LVSM 17.1 dB / 0.531; compare the last two panels.</figcaption>
+    </figure>
+    <p class="small muted">All 8 camera-path videos and 40 per-scene videos (our 20 best scenes, and the 20 where we beat LVSM most):
+      <a href="https://github.com/kaousheik-26/cmsc673-sphere-encoder/blob/main/03_3d_visualization/se3d/results/scene_two_views/README.md">scene_two_views/README.md</a>.</p>
+  </div><div class="sub">
+    <h3 id="p3-text">Text → multi-view 3D object (SE3D)</h3>
+    <p>SE3D is a <strong>second sphere encoder on top of SE2</strong>. Its encoder compresses the 12 SE2 view latents of an
+      object (one view every 30° around it) into an object latent made of 5 azimuthal Fourier harmonics, on its own sphere.
+      Its decoder, conditioned on a CLIP caption embedding, maps the object latent back to 12 view latents. Like the Sphere
+      Encoder, it generates from noise in 4 steps (85°, classifier-free guidance 3). A fine-tuned SE2 decoder turns the
+      latents into images, and a 3D Gaussian splat fitted to the 12 views gives a 3D object. Trained on ~258K G-Objaverse
+      objects with Cap3D captions; tested on 2,000 held-out captions.</p>
+    <div class="tablewrap"><table>
+      <tr><th>200 of the 2,000 held-out captions</th><th class="num">text match (top-1 of 200) ↑</th><th class="num">KID ↓</th><th class="num">3DGS held-out LPIPS ↓</th></tr>
+      <tr><td>real objects</td><td class="num">65.0%</td><td class="num">0.00</td><td class="num">0.127</td></tr>
+      <tr><td>SE3D + released SE2 decoder</td><td class="num">38.5%</td><td class="num">0.17</td><td class="num">0.273</td></tr>
+      <tr class="best"><td>SE3D + fine-tuned SE2 decoder</td><td class="num">38.0%</td><td class="num">0.09</td><td class="num">0.202</td></tr>
+    </table></div>
+    <p class="small muted">Over all 2,000 held-out captions: KID 0.08 and 3DGS held-out LPIPS 0.209. 205 generations are judged realistic
+      <em>and</em> retrieve their own caption first among all 2,000. The examples below are the 20 most 3D-consistent of those 205,
+      so they are a best case (mean 3DGS held-out LPIPS 0.093).</p>
+    <div class="grid3">
+      <figure>
+        <video controls preload="metadata" muted playsinline src="03_3d_visualization/se3d/results/text_to_3d/best20/00.mp4"></video>
+        <figcaption>"A white floor lamp with a square base and pole." Panels: nearest generated view · 3DGS at ring height · 3DGS 10° higher (a height the 12 views never show).</figcaption>
+      </figure>
+      <figure>
+        <video controls preload="metadata" muted playsinline src="03_3d_visualization/se3d/results/text_to_3d/best20/02.mp4"></video>
+        <figcaption>"A red and black hammer with a red handle, resembling Thor's hammer." Same layout.</figcaption>
+      </figure>
+      <figure>
+        <video controls preload="metadata" muted playsinline src="03_3d_visualization/se3d/results/text_to_3d/best20/17.mp4"></video>
+        <figcaption>"A modern pendant light with a black, hat-shaped shade." Same layout.</figcaption>
+      </figure>
+    </div>
+    <figure>
+      <img loading="lazy" src="03_3d_visualization/se3d/results/text_to_3d/best20/16.jpg" alt="12 generated views of a blocky Starship Enterprise">
+      <figcaption>The 12 generated views for "A blocky, pixelated Starship Enterprise from Star Trek with twin nacelles and a saucer-shaped main body." Check that the shape turns smoothly from view to view.</figcaption>
+    </figure>
+    <figure>
+      <img loading="lazy" src="03_3d_visualization/se3d/results/text_to_3d/decoder_comparison/03.jpg" alt="Decoder comparison for a brown pickup truck">
+      <figcaption>Effect of the fine-tuned SE2 decoder, "A brown pickup truck." Rows: SE3D decoded with the fine-tuned decoder · the same latents with the original SE2 decoder · the real held-out object.
+        The fine-tuned decoder removes most per-view artefacts (look at the roof and the wheels in row 2), but the generation is a different vehicle from the real one. From an earlier caption checkpoint (50K steps).</figcaption>
+    </figure>
+    <p class="small muted">All 20 examples and 12 decoder comparisons: <a href="https://github.com/kaousheik-26/cmsc673-sphere-encoder/blob/main/03_3d_visualization/se3d/results/text_to_3d/README.md">text_to_3d/README.md</a>.</p>
+  </div><div class="sub">
+    <h3 id="p3-early">Earlier routes: a fully frozen SE2</h3>
+    <p>Before the three tasks above, we asked whether a pretrained SE2 can show an object from a new camera with
+      <strong>no network trained at all</strong>.</p>
+    <ul class="tight">
+      <li><strong>Route 1, warp-and-fill.</strong> Move the photo to the new camera with monocular depth (MoGe-2) and let SE2 fill
+        what the photo cannot see, view by view. Five fixes took 5 GSO objects from 15.71 / 0.310 to 17.52 / 0.243 (PSNR / LPIPS);
+        15.8–16.2 dB on real CO3D photos. Its weakness: past about 45°, pale rim pixels from earlier filled views pile up, so
+        quality is best near the input view.</li>
+      <li><strong>Route 2, latent search.</strong> Given the <em>true</em> new view, search the SE2 latent that the frozen decoder turns
+        into it. Such a latent exists for every view we tried, and beats SE2 re-drawing the true view (LPIPS 0.027 vs 0.115
+        over about 150,000 searches on 9,991 objects). But the needed move in the latent is small, object-specific and not
+        linear: ridge maps barely beat "no change" (0.192 vs 0.219), and the average move never turns the object. This is
+        an upper bound, not a predictor, and it motivated training the adapter of task 1.</li>
+    </ul>
+    <div class="grid2">
+      <figure>
+        <img loading="lazy" src="03_3d_visualization/se3d/results/warp_r1/figs/hat_ring_after_fixes.jpg" alt="Warp-and-fill hat ring after fixes">
+        <figcaption>Route 1 on the hat, from −90° to +90°, after the five fixes (hat: 14.74 → 18.05 dB). Quality drops away from the input view in the middle.</figcaption>
+      </figure>
+      <figure>
+        <img loading="lazy" src="03_3d_visualization/se3d/results/latent_search/figs/average_move_does_not_turn_the_object.jpg" alt="Average latent move does not turn the object">
+        <figcaption>Route 2: adding the average latent move with growing strength (columns: input, strength 0, 1, 4, 16, true view) never turns the object, and at 16× it breaks the image.</figcaption>
+      </figure>
+    </div>
+    <p class="small muted">Details, all tables and commands: <a href="https://github.com/kaousheik-26/cmsc673-sphere-encoder/blob/main/03_3d_visualization/se3d/docs/early_routes_r1_r2.md">docs/early_routes_r1_r2.md</a>.</p>
+  </div>
+  <details class="howto"><summary>How to run and detailed documentation</summary>
+    <h4>How to run</h4>
+    <p>Setup: install the root and se3d requirements, and download the SE2 Large ImageNet 256px fd-lite checkpoint (see the se3d README).
+      Data and weight paths of our runs are cluster paths set at the top of the files that use them.</p>
+<pre><code>pip install -r ../requirements.txt       # SE2 requirements (repository root)
+pip install -r se3d/requirements.txt     # se3d extras: gsplat, lpips, trimesh, ...
+cd 03_3d_visualization
+
+# Task 1: one photo -&gt; new views + 3D Gaussian splat + 360-degree video
+python -m se3d.routes.r3_adapter.orbit_gs --help
+
+# Task 2: 2 posed views -&gt; new views; held-out evaluation and new camera paths
+python -m se3d.routes.r4_lvsm.eval_unseen --help
+python -m se3d.routes.r4_lvsm.render_traj --help
+
+# Task 3: caption -&gt; 12 views of an object
+python -m se3d.routes.r5_se3d.show --ckpt &lt;se3d_ckpt&gt; --decoder_ckpt &lt;decoder_ckpt&gt; --dec_angle 20 --w 3 --out &lt;dir&gt;
+
+# Unit tests (CPU, under a minute)
+python -m pytest se3d/tests -q</code></pre>
+  
+    <h4>Detailed READMEs</h4>
+    <div class="btns">
+      <a class="btn" href="https://github.com/kaousheik-26/cmsc673-sphere-encoder/blob/main/03_3d_visualization/se3d/routes/r3_adapter/README.md">Task 1 method: r3_adapter</a>
+      <a class="btn" href="https://github.com/kaousheik-26/cmsc673-sphere-encoder/blob/main/03_3d_visualization/se3d/routes/r4_lvsm/README.md">Task 2 method: r4_lvsm</a>
+      <a class="btn" href="https://github.com/kaousheik-26/cmsc673-sphere-encoder/blob/main/03_3d_visualization/se3d/routes/r5_se3d/README.md">Task 3 method: r5_se3d</a>
+      <a class="btn" href="https://github.com/kaousheik-26/cmsc673-sphere-encoder/blob/main/03_3d_visualization/se3d/docs/code_map.md">Code map</a>
+      <a class="btn" href="https://github.com/kaousheik-26/cmsc673-sphere-encoder/blob/main/03_3d_visualization/se3d/tests/README.md">Tests</a>
+    </div>
+  </details>
+</section>
+<section id="p4" class="study">
+  <div class="study-num">Study 4</div>
+  <h2>Video generation from a single frame</h2>
+  <p class="question">Shown only the first frame of a video, can a model predict the later frames inside the SE2 latent space?</p>
+  <p>Only partly. Every frame of a video can be found in the SE2 latent space, so a video is a path on the sphere. But small
+      predictors trained from the first frame learn how far the video moves, not which way: on 16 new clips each one is
+      worse than simply freezing the first frame (best 20.4&deg; vs 13.6&deg; of error). Given the true direction, the same
+      model drops to 4.5&deg;. On real animal videos, a 132M-parameter flow-matching model produces plausible motion
+      (FD-DINO 27.78 vs 41.70 for freezing), but it still loses to freezing on LPIPS, and its direction is about 74&deg; off.</p>
+  <div class="btns"><a class="btn solid" href="04_video_generation/pages/index.html">Overview page (all experiments)</a> <a class="btn solid" href="04_video_generation/pages/compare.html">FrameNet vs RotNet</a> <a class="btn" href="04_video_generation/pages/rotnet.html">RotNet page</a> <a class="btn" href="04_video_generation/pages/fn106m.html">FrameNet 10M vs 106M</a> <a class="btn" href="https://github.com/kaousheik-26/cmsc673-sphere-encoder/tree/main/04_video_generation">Code and README</a></div>
+  <div class="sub">
+    <h3 id="p4-paths">Videos as paths on the sphere</h3>
+    <p>SE2 maps every 256&nbsp;&times;&nbsp;256 image to one point on a sphere (256 tokens &times; 384 numbers = 98,304 numbers,
+      on a sphere of radius &radic;98,304 &asymp; 313.5). A video is therefore a path of points, and predicting a video means
+      predicting where that path goes. The test data are 5&nbsp;s clips (81 frames at 16&nbsp;fps) generated from text prompts by
+      the open Wan2.1 T2V 1.3B model, centre-cropped to 256&nbsp;&times;&nbsp;256: 24 training clips and 16 test clips from prompts that
+      do not overlap. The encoder and decoder are frozen (<code>sphere2-base-imagenet-256px</code>).</p>
+    <ul class="tight">
+      <li><strong>Holding a video works.</strong> Searching a latent for each frame, starting from the previous frame's latent
+        (150 Adam steps, LPIPS + L1), redraws the clips at LPIPS 0.068, against 0.215 for the encoder's own redraw, and quality
+        does not decay over the 5&nbsp;s.</li>
+      <li><strong>Extrapolating the path does not.</strong> The encoder's path turns about 96&deg; per frame on average (90&deg; is a
+        random walk), so "keep going in the same direction" predicts the next frame worse than "copy the last frame"
+        (8.1&deg; vs 5.3&deg; error). Rolling out 5&nbsp;s from two frames, with extrapolation or a fitted linear map, breaks down
+        within about a second, and freezing the first frame beats every such predictor.</li>
+    </ul>
+    <div class="grid2">
+      <figure>
+        <video controls preload="metadata" muted playsinline loop src="04_video_generation/pages/media/base_search_clip05_cat_turning.mp4"></video>
+        <figcaption>"Cat turning" training clip. Columns: true frame (Wan2.1) &middot; encoder redraw &middot; searched latent. The
+          search uses the true frames, so it is an upper bound on what a predictor could reach, not generation.</figcaption>
+      </figure>
+      <figure>
+        <img loading="lazy" src="04_video_generation/pages/media/sphere_encoder.png" alt="Encoder latent paths of the 24 training clips on the sphere">
+        <figcaption>Encoder latent paths of the 24 training clips, all starting at the north pole (frame 0). Distance from the pole is
+          the true angle from frame 0; the direction around the pole uses each clip's top 2 directions of movement, so sideways
+          positions are an approximation.</figcaption>
+      </figure>
+    </div>
+  </div><div class="sub">
+    <h3 id="p4-predictors">FrameNet and RotNet: how far vs which way</h3>
+    <p>Both models read the frozen SE2 latent of frame 0 plus a time <i>t</i>, and output the latent of frame <i>t</i>. They share a
+      small transformer body (4 blocks, width 384, time injected through adaptive LayerNorm) and differ only in the head:</p>
+    <ul class="tight">
+      <li><strong>FrameNet</strong> (10.15M parameters) outputs one arrow, tangent to the sphere at frame 0, and walks along the sphere
+        by it (the exp map). It is trained with one loss, 1&nbsp;&minus;&nbsp;cos of the angle between guess and true frame, so distance
+        and direction errors are tangled together.</li>
+      <li><strong>RotNet</strong> (10.44M) splits the guess into <em>how far</em> (one angle) and <em>which way</em> (a unit direction),
+        each with its own loss: |angle error|/10&deg; + (1&nbsp;&minus;&nbsp;cos of the direction error). 1&deg; of distance error costs the same
+        as 26&deg; of direction error. One variant also sees frame 2 as a hint.</li>
+    </ul>
+    <p>Both see 64 random (clip, frame) pairs per step from the 24 training clips and train for 4,000 steps; the errors below
+      are on the 16 new clips, averaged over every frame after the first.</p>
+    <div class="tablewrap"><table>
+      <tr><th>Model (16 new clips)</th><th class="num">Angle error &darr;</th><th class="num">How far off &darr;</th><th class="num">Which way off &darr;</th></tr>
+      <tr class="best"><td>Freeze the first frame</td><td class="num">13.6&deg;</td><td class="num"></td><td class="num"></td></tr>
+      <tr><td>FrameNet 10M</td><td class="num">21.3&deg;</td><td class="num">5.8&deg;</td><td class="num">82&deg;</td></tr>
+      <tr><td>FrameNet 106M</td><td class="num">21.9&deg;</td><td class="num">6.0&deg;</td><td class="num">82&deg;</td></tr>
+      <tr><td>RotNet 10M</td><td class="num">20.4&deg;</td><td class="num">4.5&deg;</td><td class="num">82&deg;</td></tr>
+      <tr><td>RotNet after 200k steps</td><td class="num">21.0&deg;</td><td class="num">4.8&deg;</td><td class="num">84&deg;</td></tr>
+      <tr><td class="muted">RotNet with the true direction (a test, not a model)</td><td class="num muted">4.5&deg;</td><td class="num muted">4.5&deg;</td><td class="num muted">0&deg;</td></tr>
+    </table></div>
+    <p class="small muted">A direction 90&deg; off is a blind guess; beyond 60&deg; off, any move lands further from the truth than
+      freezing. "How far" and "which way" for FrameNet are recovered from three angles with the spherical law of cosines.</p>
+    <p>Distance is easy and carries over to new clips. Direction is the whole problem: about 82&deg; off on new clips for every
+      model, against about 30&deg; on RotNet's training clips. None of the 4,000-step predictors beats freezing on any of the 16
+      new clips (LPIPS). Keeping RotNet's own distance but swapping in the true direction beats freezing on 14 of 16, at LPIPS
+      0.22, about the level of the encoder's own redraw.</p>
+    <div class="grid2">
+      <figure>
+        <video controls preload="metadata" muted playsinline loop src="04_video_generation/pages/anim/TwoHeads.mp4"></video>
+        <figcaption>Same guess, two ways to grade it. FrameNet gets one score for one arrow; RotNet outputs a distance (orange ring)
+          and a direction (purple arrow), graded separately, so each half can be checked and swapped on its own.</figcaption>
+      </figure>
+      <figure>
+        <video controls preload="metadata" muted playsinline loop src="04_video_generation/pages/anim/DirectionGap.mp4"></video>
+        <figcaption>Right distance, wrong direction: a guess more than 60&deg; off ends up further away than not moving at all.
+          Idealised; the real RotNet also overshoots the distance on new clips (17.6&deg; vs 13.6&deg;).</figcaption>
+      </figure>
+    </div>
+    <div class="grid2">
+      <figure>
+        <video controls preload="metadata" muted playsinline loop src="04_video_generation/pages/media/cmp_test_clip00_dog_beach.mp4"></video>
+        <figcaption>New test clip "Dog on beach", every model from frame 0 only. Tiles: true video &middot; freeze first frame &middot;
+          FrameNet &middot; FrameNet + image loss &middot; per-token MLP &middot; RotNet &middot; RotNet + frame-2 hint &middot; RotNet's distance with
+          the true direction (a cheat that shows what a correct direction would buy).</figcaption>
+      </figure>
+      <figure>
+        <video controls preload="metadata" muted playsinline loop src="04_video_generation/pages/media/cmp_test_clip01_man_jogging.mp4"></video>
+        <figcaption>New test clip "Man jogging", same tiles. Compare the last tile with the RotNet tile: the distance is the same,
+          only the direction differs.</figcaption>
+      </figure>
+    </div>
+  </div><div class="sub">
+    <h3 id="p4-scale">Bigger or longer training does not help</h3>
+    <p>To test whether the 10M model was simply too small, FrameNet was grown to 106M parameters (11 blocks of width 768) and
+      trained for 25k steps. It memorises the training clips (training-clip error falls from 6.0&deg; to 1.7&deg;), but its new-clip
+      error does not move (21.3&deg; to 21.9&deg;). Its best new-clip error, 17.1&deg; at step 1000, is still worse than freezing at
+      13.6&deg;. Training RotNet for 200k steps instead of 4,000 also leaves its direction about 84&deg; off on new clips. With 24
+      training clips, the models learn those clips, not motion; a frame-2 hint does not help either.</p>
+    <figure>
+      <video controls preload="metadata" muted playsinline loop src="04_video_generation/pages/anim106/Curve106.mp4"></video>
+      <figcaption>Real training log of the 106M FrameNet: new-clip error is lowest at step 1000 and then rises to 21.9&deg;, while
+        training-clip error keeps falling to 1.7&deg;.</figcaption>
+    </figure>
+  </div><div class="sub">
+    <h3 id="p4-animals">Real animal videos: FrameFlow-PF on Animal Kingdom</h3>
+    <p>The next step moves to real video and to a generative model. <strong>FrameFlow-PF</strong> (132.4M parameters) generates frame
+      <i>k</i> (1 to 32, 8&nbsp;fps, 4&nbsp;s) from frame 0's SE2 latent by <em>flow matching</em>: it starts from noise in the plane tangent
+      to the sphere at frame 0 and learns to turn it into that frame, then maps the result back onto the sphere. Each frame is
+      generated on its own from (frame 0, <i>k</i>), with no frame seeing another. The SE2 decoder is fine-tuned jointly (at
+      learning rate 1e-5) through pixel L1 and LPIPS losses. Data: Animal Kingdom, 3,502 training videos (490,049 valid
+      starts) encoded by the frozen SE2 encoder, 151 validation windows. Training: 200,000 steps on one GPU (85.8 hours),
+      sampled with 30 Heun steps and classifier-free guidance 1.5.</p>
+    <div class="tablewrap"><table>
+      <tr><th>151 validation windows, one sample each</th><th class="num">LPIPS &darr;</th><th class="num">FD-DINO &darr;</th><th class="num">Latent error &darr;</th><th class="num">Direction off &darr;</th><th class="num">Motion vs real</th></tr>
+      <tr><td>Freeze the first frame</td><td class="num">0.3447</td><td class="num">41.70</td><td class="num"></td><td class="num"></td><td class="num"></td></tr>
+      <tr><td>FrameFlow-PF, step 5,000</td><td class="num">0.4088</td><td class="num">39.18</td><td class="num">18.41&deg;</td><td class="num">82.6&deg;</td><td class="num">0.69&times;</td></tr>
+      <tr><td>FrameFlow-PF, step 60,000</td><td class="num">0.4091</td><td class="num">29.46</td><td class="num">18.26&deg;</td><td class="num">76.0&deg;</td><td class="num">0.94&times;</td></tr>
+      <tr class="best"><td>FrameFlow-PF, step 180,000 (selected)</td><td class="num">0.3943</td><td class="num">27.78</td><td class="num">17.82&deg;</td><td class="num">74.2&deg;</td><td class="num">0.92&times;</td></tr>
+      <tr><td>FrameFlow-PF, step 200,000</td><td class="num">0.3954</td><td class="num">27.58</td><td class="num">17.88&deg;</td><td class="num">73.9&deg;</td><td class="num">0.94&times;</td></tr>
+      <tr><td class="muted">Real clip, encoded and decoded by SE2</td><td class="num muted">0.2247</td><td class="num muted"></td><td class="num muted"></td><td class="num muted"></td><td class="num muted"></td></tr>
+    </table></div>
+    <p class="small muted">Freeze and decoded-real values are those of the step-180,000 evaluation. LPIPS compares each generated
+      frame with the real frame, so it punishes plausible motion that drifts from the real clip; FD-DINO compares the distribution
+      of DINO features and ignores alignment. The selected checkpoint has the lowest LPIPS among evaluations whose motion is at
+      least 0.5&times; real.</p>
+    <p>The samples move about as much as real video and look like animals in motion (FD-DINO well below freezing), but they only
+      roughly follow the real clip: direction is about 74&deg; off, where 90&deg; is a guess, and LPIPS stays above freezing on average.
+      On 10 fixed test clips only 2 beat freezing, the same as on 10 fixed training clips, so the gain from 60k to 180k steps
+      is not memorisation. The last 20k steps are flat under a constant learning rate. The design document also specifies
+      three variants (FrameNet-PF regression, autoregressive FrameNet-AR and FrameFlow-AR); it reports results only for the
+      FrameFlow-PF run above.</p>
+    <div class="callout">
+      <p><b>Limits.</b> The FrameNet / RotNet results use 24 + 16 generated (not real) clips, one seed each. The Animal Kingdom
+        run is evaluated on the validation split and 10 fixed test clips; a full test-set evaluation with FVD is still to do.
+        No media of the Animal Kingdom samples are included in the repository.</p>
+    </div>
+  </div><div class="sub">
+    <h3 id="p4-halfsphere">Groundwork: half-image completion on the sphere</h3>
+    <p>The shared SE2 tooling of this study (<code>halfsphere/</code>: backbone wrapper, sphere geometry, metrics, run records) comes
+      from a first, training-free experiment: given the left half of a Flowers-102 image, find latents whose decodings match it,
+      using the frozen <code>sphere2-base-flowers-256px</code>. Three solvers were compared: <strong>Repaint</strong> (partly noise the latent,
+      let the decoder repaint, restore the visible half, repeat), <strong>Ridge Map</strong> (linearise the decoder and map which latent
+      directions leave the visible half unchanged) and <strong>Steer</strong> (gradient descent on the sphere).</p>
+    <ul class="tight">
+      <li>The set of latents that fit the visible half is enormous: at the true latent, roughly 97,600 of 98,303 directions leave the
+        observed half unchanged to first order. Distance to the true image therefore barely separates methods (LPIPS 0.61 to 0.68 for every method).</li>
+      <li>Repaint gives realistic completions (KID ten times below a mirror fill) but never settles and leaves a seam; Steer fits the
+        visible half better than the true latent does (25.8 vs 21.3 dB), and 10 Ridge Map refinement steps lift Repaint's
+        visible-half PSNR from 20.2 to 26.4 dB.</li>
+    </ul>
+    <p class="small muted">Details: <a href="https://github.com/kaousheik-26/cmsc673-sphere-encoder/blob/main/04_video_generation/docs/RESULTS.md">docs/RESULTS.md</a>; what was checked against the
+      SE2 code: <a href="https://github.com/kaousheik-26/cmsc673-sphere-encoder/blob/main/04_video_generation/docs/reconciliation.md">docs/reconciliation.md</a>.</p>
+  </div>
+  <details class="howto"><summary>How to run and detailed documentation</summary>
+    <h4>How to run</h4>
+    <p>Setup: install the root requirements and put the SE2 checkpoints under <code>workspace/experiments/&lt;job&gt;/</code> as the
+      repository README describes. Run from the repository root with <code>PYTHONPATH=04_video_generation</code> (default <code>workspace/</code> paths resolve there), so the scripts find
+      <code>spherevideo/</code> and <code>halfsphere/</code>. Default data paths point at our cluster; every script prints its options.</p>
+<pre><code># from the repository root
+export PYTHONPATH=04_video_generation
+
+# Unit tests (CPU, dummy backbone)
+python -m pytest 04_video_generation/tests -q
+
+# Result pages: serve the folder, then open http://127.0.0.1:8000/index.html
+(cd 04_video_generation/pages &amp;&amp; python -m http.server 8000 --bind 127.0.0.1)
+
+# Wan2.1 clips: holding / next-frame probe, FrameNet and RotNet
+python 04_video_generation/scripts/run_video_probe.py --help
+python 04_video_generation/scripts/train_framenet.py --help
+python 04_video_generation/scripts/train_rotnet.py --help          # --hint none | two
+
+# Animal Kingdom: encode to SE2 latents, train FrameFlow-PF, render samples
+python 04_video_generation/scripts/ak_encode.py --rank 0 --world 4
+torchrun --standalone --nproc_per_node=1 04_video_generation/scripts/train_ak_pf_flow.py --out runs/frameflow_pf_h100 \
+  --latent_dir &lt;latents&gt; --manifest &lt;manifest_final.csv&gt; --frames_dir &lt;frames&gt; ...   # full recipe in docs/AK_FRAMENET_PF.md
+python 04_video_generation/scripts/render_ak_pf_flow.py --run runs/frameflow_pf_h100 --ckpt best --label best --n_samples 3
+
+# Half-image completion (halfsphere)
+python 04_video_generation/scripts/smoke_se2.py
+python 04_video_generation/scripts/run_repaint.py --stage coarse --n_images 64</code></pre>
+
+    <h4>Detailed documentation</h4>
+    <div class="btns">
+      <a class="btn" href="https://github.com/kaousheik-26/cmsc673-sphere-encoder/blob/main/04_video_generation/pages/README.md">Result pages guide (pages/README.md)</a>
+      <a class="btn" href="https://github.com/kaousheik-26/cmsc673-sphere-encoder/blob/main/04_video_generation/docs/AK_FRAMENET_PF.md">Animal Kingdom models and 200k run</a>
+      <a class="btn" href="https://github.com/kaousheik-26/cmsc673-sphere-encoder/tree/main/04_video_generation/docs/ak_frameflow_pf_200k">200k training curves (CSV)</a>
+      <a class="btn" href="https://github.com/kaousheik-26/cmsc673-sphere-encoder/blob/main/04_video_generation/docs/HALFSPHERE.md">halfsphere package</a>
+      <a class="btn" href="https://github.com/kaousheik-26/cmsc673-sphere-encoder/blob/main/04_video_generation/docs/RESULTS.md">Half-image completion results</a>
+      <a class="btn" href="https://github.com/kaousheik-26/cmsc673-sphere-encoder/blob/main/04_video_generation/docs/reconciliation.md">SE2 code reconciliation</a>
+      <a class="btn" href="https://github.com/kaousheik-26/cmsc673-sphere-encoder/blob/main/04_video_generation/presentation/manim/README.md">Animations (manim)</a>
+    </div>
+  </details>
+</section>
+
+  <section id="p5" class="study">
+  <div class="study-num">Study 5</div>
+  <h2>Audio-visual generation</h2>
+  <p class="question">Can an image autoencoder generate sound, and a picture that is also a sound?</p>
+  <p>Yes, up to a point. If a mel spectrogram is drawn as a 256&nbsp;&times;&nbsp;256 grey image, an SE2 fine-tuned on audio,
+      plus a small diffusion model (DiT) in its latent space, produces sounds from 14 event classes that CLAP recognises
+      almost as often as real clips. In a distilled "images that sound" model, SE2 makes canvases that are both a picture
+      and a spectrogram about 8&times; faster than the teacher, but far less often correct for both senses at once,
+      especially on held-out prompt pairs.</p>
+  <div class="btns"><a class="btn solid" href="05_audio_visual_generation/audio_text/pages/events/index.html">Listen: event-class samples</a> <a class="btn solid" href="05_audio_visual_generation/audio_text/pages/its/index.html">Listen: images that sound</a> <a class="btn" href="https://github.com/kaousheik-26/cmsc673-sphere-encoder/blob/main/05_audio_visual_generation/audio_text/README.md">Full user guide (README)</a></div>
+  <div class="sub">
+    <h3 id="p5-method">Method: sound as an image</h3>
+    <p>SE2 (<code>sphere2-large-imagenet-fd-lite-256px</code>) is an ImageNet image generator: an encoder maps a 256&nbsp;&times;&nbsp;256
+      image to a latent on a sphere (256 tokens &times; 384 channels), and a decoder maps a (noised) latent back to an image.
+      To use it for audio, each clip is turned into a picture:</p>
+    <ul class="tight">
+      <li>The audio (mono, 22.05&nbsp;kHz) becomes a log-mel spectrogram with <b>80 frequency bands</b> and one column every 256 samples.</li>
+      <li><b>768 columns (8.9&nbsp;s)</b> are cut into 3 strips of 80&nbsp;&times;&nbsp;256 and stacked on top of each other, filling one
+        256&nbsp;&times;&nbsp;256 grey image. Brightness is loudness, with one fixed global scale.</li>
+      <li>The mapping is exactly invertible, so any image SE2 outputs can be read back as a mel and turned into audio
+        with the BigVGAN v2 vocoder. Text prompts enter as 512-d CLAP text embeddings.</li>
+    </ul>
+    <h4>Three models built on SE2</h4>
+    <div class="tablewrap"><table>
+      <tr><th>Approach</th><th>What is trained</th><th>Sampler</th></tr>
+      <tr><td><b>A. SE2 fine-tuning with text</b></td><td>SE2 encoder + decoder; the class embedding is replaced by <code>base + MLP(CLAP text)</code></td><td>SE2's own few-step sampler with angle CFG</td></tr>
+      <tr><td><b>B. Latent flow DiT</b></td><td>only a 174M DiT, with flow matching on the latent of a <b>frozen</b> SE2</td><td>Euler + CFG &rarr; frozen SE2 decoder</td></tr>
+      <tr><td><b>C. Images that sound</b></td><td>a canvas DiT on frozen-SE2 latents of 256&nbsp;&times;&nbsp;1024 spectrogram canvases, distilled from an SD1.5 + Auffusion teacher</td><td>Euler + CFG &rarr; 4 SE2 tiles &rarr; Auffusion vocoder</td></tr>
+    </table></div>
+    <h4>14 event classes: Strategy 1 vs Strategy 2</h4>
+    <p>For short, recurring sound events (dog bark, cat meow, bird chirp, church bell, gunshot, &hellip;) two ways of
+      training the latent DiT are compared:</p>
+    <ul class="tight">
+      <li><b>Strategy 1</b>: the DiT is trained on the latents of a frozen SE2 that never saw these 14 classes.</li>
+      <li><b>Strategy 2</b>: SE2 is first fine-tuned on the 14-class data (12,000 steps), then the DiT is trained on that SE2's latents.</li>
+    </ul>
+    <div class="callout">
+      <p><b>Note on "frozen".</b> Strategy 1's frozen SE2 is <b>not</b> the released ImageNet SE2. It is
+        <code>text25c_20k</code>, an SE2 already fine-tuned (approach A) on 25 other AudioSet classes. So both strategies
+        start from an audio-adapted SE2; they differ only in whether SE2 also sees the 14 target classes.</p>
+    </div>
+    <h4>Images that sound</h4>
+    <p>An "image that sounds" is one grey canvas that looks like a picture ("a painting of dogs") and, played as a
+      spectrogram, sounds like a sound prompt ("a dog barking"). The teacher is a re-implementation of Images that Sound
+      (Chen, Geng, Owens 2024): SD 1.5 and Auffusion jointly denoise one canvas over 100 DDIM steps. The SE2 student is a
+      single canvas DiT on SE2 latents (4 tiles per canvas), trained by flow matching on the best teacher samples and
+      sampled in 50 Euler steps. Pairs: 14 classes &times; (3 image &times; 2 sound prompts) = 84 seen pairs, plus 14 held-out pairs.
+      A second student ("canvas-SE2") first fine-tunes SE2 on crops of the teacher canvases.</p>
+  </div><div class="sub">
+    <h3 id="p5-results">Results</h3>
+    <h4>Text &rarr; audio, 14 event classes</h4>
+    <p>CLAP accuracy: the share of generated clips for which CLAP ranks the prompted class first among the 14 classes
+      (chance = 1/14; real clips give the reference). FAD-CLAP: distance between the CLAP-embedding distributions of the
+      generated set and real training clips (lower is closer to real audio). 50 Euler steps; held-out test clips as reference.</p>
+    <div class="tablewrap"><table>
+      <tr><th>Model</th><th class="num">CLAP 14-way acc, guidance 5 (train / unseen captions)</th><th class="num">FAD-CLAP, guidance 3 (train / unseen)</th></tr>
+      <tr><td>Strategy 1 (DiT on frozen <code>text25c_20k</code> SE2)</td><td class="num">70.1% / 62.7%</td><td class="num">0.225 / 0.264</td></tr>
+      <tr class="best"><td>Strategy 2 (SE2 fine-tuned on the 14 classes + DiT)</td><td class="num">71.2% / 62.7%</td><td class="num">0.195 / 0.230</td></tr>
+      <tr><td class="muted">Real clips</td><td class="num muted">75.7%</td><td class="num muted">0.129</td></tr>
+    </table></div>
+    <p>Both strategies match the text about equally well; fine-tuning SE2 on the target sounds (Strategy 2) gives audio
+      closer to real clips (lower FAD-CLAP).</p>
+
+    <h4>Images that sound</h4>
+    <p>Both-correct rate: the share of canvases that are right for both senses at once (CLIP 14-way correct for the
+      image prompt <i>and</i> CLAP 14-way correct for the sound prompt).</p>
+    <div class="tablewrap"><table>
+      <tr><th>Model</th><th class="num">Held-out pairs</th><th class="num">Seen pairs</th><th class="num">Time per sample</th></tr>
+      <tr><td>Teacher (SD1.5 + Auffusion, 100 DDIM steps)</td><td class="num">27%</td><td class="num">41%</td><td class="num">~5.7 s</td></tr>
+      <tr><td>Original student (DiT on frozen <code>text25c_20k</code> SE2)</td><td class="num">0-2%</td><td class="num">10-18%</td><td class="num">0.67 s</td></tr>
+      <tr class="best"><td>Canvas-SE2 student (SE2 fine-tuned on canvases)</td><td class="num">5%</td><td class="num">23%</td><td class="num">0.67 s</td></tr>
+    </table></div>
+    <p>The student is about 8&times; faster than the teacher, and fine-tuning SE2 on the canvases roughly doubles its
+      seen-pair score, but generalisation to held-out prompt pairs stays far below the teacher.</p>
+    <div class="callout">
+      <p><b>Caveat on scale.</b> CLAP and CLIP are the judges, and the test sets are small (10 clips per class; 14 held-out
+        pairs), so differences of a few points are within noise. Best-of-n numbers in <code>its_eval2.py</code> select with
+        the same models that score them, which is optimistic.</p>
+    </div>
+  </div><div class="sub">
+    <h3 id="p5-listen">Listen and watch</h3>
+    <p class="muted small">Each video is a spectrogram (time left to right, low frequencies at the bottom) with its audio
+      and a white playhead. Turn the sound on.</p>
+    <h4>Text &rarr; audio: ground truth vs Strategy 1 vs Strategy 2</h4>
+    <p class="small muted">Columns: real test clip, Strategy 1 (DiT on the frozen, audio-pre-tuned <code>text25c_20k</code> SE2), Strategy 2 (SE2 encoder + decoder also trained on the 14 classes).</p>
+
+    <h3 class="small">Cat meow</h4>
+    <div class="grid3">
+      <figure><video controls preload="metadata" playsinline src="05_audio_visual_generation/audio_text/slides_av/s19_cat_meow_gt.mp4"></video><figcaption>Ground truth: a real cat-meow clip.</figcaption></figure>
+      <figure><video controls preload="metadata" playsinline src="05_audio_visual_generation/audio_text/slides_av/s19_cat_meow_s1.mp4"></video><figcaption>Strategy 1: generated from the cat-meow prompt.</figcaption></figure>
+      <figure><video controls preload="metadata" playsinline src="05_audio_visual_generation/audio_text/slides_av/s19_cat_meow_s2.mp4"></video><figcaption>Strategy 2: same prompt, SE2 also tuned on the event classes.</figcaption></figure>
+    </div>
+    <h3 class="small">Dog bark</h4>
+    <div class="grid3">
+      <figure><video controls preload="metadata" playsinline src="05_audio_visual_generation/audio_text/slides_av/s19_dog_bark_gt.mp4"></video><figcaption>Ground truth: a real dog-bark clip.</figcaption></figure>
+      <figure><video controls preload="metadata" playsinline src="05_audio_visual_generation/audio_text/slides_av/s19_dog_bark_s1.mp4"></video><figcaption>Strategy 1.</figcaption></figure>
+      <figure><video controls preload="metadata" playsinline src="05_audio_visual_generation/audio_text/slides_av/s19_dog_bark_s2.mp4"></video><figcaption>Strategy 2.</figcaption></figure>
+    </div>
+    <h3 class="small">Church bell</h4>
+    <div class="grid3">
+      <figure><video controls preload="metadata" playsinline src="05_audio_visual_generation/audio_text/slides_av/s19_church_bell_gt.mp4"></video><figcaption>Ground truth: a real church-bell clip.</figcaption></figure>
+      <figure><video controls preload="metadata" playsinline src="05_audio_visual_generation/audio_text/slides_av/s19_church_bell_s1.mp4"></video><figcaption>Strategy 1.</figcaption></figure>
+      <figure><video controls preload="metadata" playsinline src="05_audio_visual_generation/audio_text/slides_av/s19_church_bell_s2.mp4"></video><figcaption>Strategy 2.</figcaption></figure>
+    </div>
+    <p class="small muted">More classes (bird chirp, gunshot, pig oink) are in
+      <a href="https://github.com/kaousheik-26/cmsc673-sphere-encoder/tree/main/05_audio_visual_generation/audio_text/slides_av">slides_av/</a>;
+      every run and sample is on the <a href="05_audio_visual_generation/audio_text/pages/events/index.html">event-class page</a>.</p>
+
+    <h4>Images that sound: teacher vs distilled SE2 student (held-out pairs)</h4>
+    <p class="small muted">Each canvas should look like the image prompt and sound like the sound prompt. Left: SD1.5 + Auffusion teacher (~5.7 s per sample). Right: distilled SE2 student (0.67 s per sample).</p>
+    <div class="grid2">
+      <figure><video controls preload="metadata" playsinline src="05_audio_visual_generation/audio_text/slides_av/s20_cow_moo_t.mp4"></video><figcaption>Teacher, cow moo.</figcaption></figure>
+      <figure><video controls preload="metadata" playsinline src="05_audio_visual_generation/audio_text/slides_av/s20_cow_moo_d.mp4"></video><figcaption>SE2 student, cow moo: compare how clearly the picture and the sound come through.</figcaption></figure>
+      <figure><video controls preload="metadata" playsinline src="05_audio_visual_generation/audio_text/slides_av/s20_cat_meow_t.mp4"></video><figcaption>Teacher, cat meow.</figcaption></figure>
+      <figure><video controls preload="metadata" playsinline src="05_audio_visual_generation/audio_text/slides_av/s20_cat_meow_d.mp4"></video><figcaption>SE2 student, cat meow.</figcaption></figure>
+      <figure><video controls preload="metadata" playsinline src="05_audio_visual_generation/audio_text/slides_av/s20_sheep_bleat_t.mp4"></video><figcaption>Teacher, sheep bleat.</figcaption></figure>
+      <figure><video controls preload="metadata" playsinline src="05_audio_visual_generation/audio_text/slides_av/s20_sheep_bleat_d.mp4"></video><figcaption>SE2 student, sheep bleat.</figcaption></figure>
+    </div>
+  </div>
+  <details class="howto"><summary>How to run and detailed documentation</summary>
+    <h4>How to run</h4>
+    <p>Unit tests run on CPU in about 30 s. Training and evaluation need GPUs and a local model cache; every script
+      prints its options.</p>
+<pre><code>cd 05_audio_visual_generation/audio_text
+python -m pytest                     # unit tests (CPU, ~30 s)
+python train.py --help               # every script prints its options
+
+# from the working project dir (see README), e.g.:
+sbatch scripts/sbatch_events15.sh    # 14 event classes: Strategy 1 and 2
+sbatch scripts/sbatch_its.sh         # images that sound: teacher, zero-shot, distillation
+python scripts/ev_metrics.py --out runs/ev_metrics</code></pre>
+    <p class="small muted">Paths such as <code>ROOT</code> and <code>SE2_REPO</code> are hard-coded in the code; see the README's
+      "Known limitations" before moving the project.</p>
+  
+    <h4>Detailed documentation</h4>
+    <div class="btns">
+      <a class="btn" href="https://github.com/kaousheik-26/cmsc673-sphere-encoder/blob/main/05_audio_visual_generation/README.md">05_audio_visual_generation/README.md</a>
+      <a class="btn" href="https://github.com/kaousheik-26/cmsc673-sphere-encoder/blob/main/05_audio_visual_generation/audio_text/README.md">audio_text/README.md (setup, data, every experiment, metrics)</a>
+    </div>
+  </details>
+</section>
+
+  <section id="code">
+    <h2>Code and repository layout</h2>
+    <p>Each study has its own numbered folder with a user guide (README), code and unit tests.</p>
+    <div class="tablewrap"><table>
+      <tr><th>Folder</th><th>Contents</th></tr>
+      <tr><td><a href="https://github.com/kaousheik-26/cmsc673-sphere-encoder/tree/main/01_intrinsic"><code>01_intrinsic/</code></a></td><td>depth, normals and segmentation probes; latent bias; class round-trip probe</td></tr>
+      <tr><td><a href="https://github.com/kaousheik-26/cmsc673-sphere-encoder/tree/main/02_image_restoration"><code>02_image_restoration/</code></a></td><td><code>sphere_ir</code> library, restoration experiments, baselines, Gaussian-splatting fix, tests</td></tr>
+      <tr><td><a href="https://github.com/kaousheik-26/cmsc673-sphere-encoder/tree/main/03_3d_visualization"><code>03_3d_visualization/</code></a></td><td><code>se3d</code> package: image → 3D, two-view scenes, text → 3D</td></tr>
+      <tr><td><a href="https://github.com/kaousheik-26/cmsc673-sphere-encoder/tree/main/04_video_generation"><code>04_video_generation/</code></a></td><td><code>spherevideo</code>, <code>halfsphere</code>: single frame → video, result pages</td></tr>
+      <tr><td><a href="https://github.com/kaousheik-26/cmsc673-sphere-encoder/tree/main/05_audio_visual_generation"><code>05_audio_visual_generation/</code></a></td><td><code>audio_text</code>: text → audio, images that sound</td></tr>
+      <tr><td><code>sphere/</code>, <code>train.py</code>, <code>sample.py</code>, …</td><td>shared Sphere Encoder 2 code</td></tr>
+    </table></div>
+  </section>
+
+  <section id="citation">
+    <h2>Citation</h2>
+    <pre class="bibtex"><code>@misc{se2capstone2026,
+  title  = {Analysing the Sphere Encoder Latent},
+  author = {Kulkarni, Apoorva and Bhosale, Aryan and Nandakumar, Hemanth and Jayakumar, Kaousheik and Gupta, Vinayak},
+  note   = {CMSC673 Capstone in Machine Learning, University of Maryland, College Park},
+  year   = {2026},
+  url    = {https://github.com/kaousheik-26/cmsc673-sphere-encoder}
+}</code></pre>
+  </section>
+</main>
+</div>
+<footer class="site-footer">University of Maryland, College Park · CMSC673 Capstone in Machine Learning, Fall 2026</footer>
+<script>
+(function () {
+  var b = document.getElementById("theme"), r = document.documentElement;
+  function lab() { b.querySelector("span").textContent = r.dataset.theme === "dark" ? "Light" : "Dark"; }
+  b.addEventListener("click", function () {
+    r.dataset.theme = r.dataset.theme === "dark" ? "" : "dark";
+    try { localStorage.setItem("theme", r.dataset.theme); } catch (e) {}
+    lab();
+  });
+  lab();
+  // highlight the sidebar entry of the section in view
+  var links = Array.prototype.slice.call(document.querySelectorAll(".sidebar-nav a"));
+  var targets = links.map(function (a) { return document.querySelector(a.getAttribute("href")); });
+  function spy() {
+    var y = window.scrollY + 90, k = 0;
+    targets.forEach(function (t, i) { if (t && t.getBoundingClientRect().top + window.scrollY <= y) k = i; });
+    links.forEach(function (a, i) { a.classList.toggle("active", i === k); });
+  }
+  window.addEventListener("scroll", spy, { passive: true }); spy();
+})();
+</script>
+</body>
+</html>

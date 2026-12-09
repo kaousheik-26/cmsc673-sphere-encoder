@@ -1,0 +1,1863 @@
+{
+ "test_set": "100 held-out GSO objects (never in training)",
+ "checkpoint": "adapter_best.pt (60.6M parameters, stage 2, step 56K)",
+ "metrics": "mean over a 120-frame 360-degree camera path at 25 deg elevation, vs renders of the true mesh; PSNR dB, SSIM, LPIPS-vgg",
+ "mean_all_100": {
+  "copy_input": {
+   "psnr": 14.495,
+   "ssim": 0.7679,
+   "lpips": 0.233
+  },
+  "direct": {
+   "psnr": 18.8267,
+   "ssim": 0.8273,
+   "lpips": 0.1574
+  },
+  "gs": {
+   "psnr": 18.9889,
+   "ssim": 0.8338,
+   "lpips": 0.1618
+  }
+ },
+ "mean_best_20": {
+  "copy_input": {
+   "psnr": 15.1813,
+   "ssim": 0.8488,
+   "lpips": 0.1498
+  },
+  "direct": {
+   "psnr": 21.8634,
+   "ssim": 0.9086,
+   "lpips": 0.0713
+  },
+  "gs": {
+   "psnr": 22.267,
+   "ssim": 0.9156,
+   "lpips": 0.0699
+  }
+ },
+ "best_20_by_direct_lpips": [
+  "Razer_Naga_MMO_Gaming_Mouse",
+  "REEF_BRAIDED_CUSHION",
+  "Cole_Hardware_School_Bell_Solid_Brass_38",
+  "Kingston_DT4000MR_G2_Management_Ready_USB_64GB",
+  "Womens_Cloud_Logo_Authentic_Original_Boat_Shoe_in_Black_Supersoft_cZR022qFI4k",
+  "Mens_Gold_Cup_ASV_Dress_Casual_Venetian_in_Dark_Brown_Leather",
+  "Diamond_Visions_Scissors_Red",
+  "Santa_Cruz_Mens_G7kQXK7cIky",
+  "Azure_Snake_Tieks_Leather_Snake_Print_Ballet_Flats",
+  "Reebok_STUDIO_BEAT_LOW_V",
+  "11pro_SL_TRX_FG",
+  "Wilton_Pearlized_Sugar_Sprinkles_525_oz_Gold",
+  "Focus_8643_Lime_Squeezer_10x35x188_Enamelled_Aluminum_Light",
+  "Sea_to_Summit_Xl_Bowl",
+  "Cole_Hardware_Hammer_Black",
+  "HeavyDuty_Flashlight",
+  "ASICS_GELDirt_Dog_4_SunFlameBlack",
+  "In_Green_Company_Surface_Saver_Ring_10_Terra_Cotta",
+  "Chefmate_8_Frypan",
+  "Predator_LZ_TRX_FG"
+ ],
+ "objects": [
+  {
+   "object": "11pro_SL_TRX_FG",
+   "copy_input": {
+    "psnr": 12.3731,
+    "ssim": 0.8188,
+    "lpips": 0.1952
+   },
+   "direct": {
+    "psnr": 21.8287,
+    "ssim": 0.9087,
+    "lpips": 0.0729
+   },
+   "gs": {
+    "psnr": 22.5083,
+    "ssim": 0.9225,
+    "lpips": 0.0676
+   }
+  },
+  {
+   "object": "3D_Dollhouse_Happy_Brother",
+   "copy_input": {
+    "psnr": 16.6534,
+    "ssim": 0.8539,
+    "lpips": 0.1506
+   },
+   "direct": {
+    "psnr": 18.9119,
+    "ssim": 0.865,
+    "lpips": 0.1386
+   },
+   "gs": {
+    "psnr": 19.1051,
+    "ssim": 0.8719,
+    "lpips": 0.1373
+   }
+  },
+  {
+   "object": "3D_Dollhouse_Sink",
+   "copy_input": {
+    "psnr": 15.8952,
+    "ssim": 0.7573,
+    "lpips": 0.2943
+   },
+   "direct": {
+    "psnr": 18.9095,
+    "ssim": 0.8091,
+    "lpips": 0.1976
+   },
+   "gs": {
+    "psnr": 18.6565,
+    "ssim": 0.8134,
+    "lpips": 0.205
+   }
+  },
+  {
+   "object": "3D_Dollhouse_TablePurple",
+   "copy_input": {
+    "psnr": 16.6591,
+    "ssim": 0.8111,
+    "lpips": 0.2436
+   },
+   "direct": {
+    "psnr": 18.2858,
+    "ssim": 0.8363,
+    "lpips": 0.1953
+   },
+   "gs": {
+    "psnr": 18.5811,
+    "ssim": 0.8405,
+    "lpips": 0.194
+   }
+  },
+  {
+   "object": "50_BLOCKS",
+   "copy_input": {
+    "psnr": 13.9442,
+    "ssim": 0.8296,
+    "lpips": 0.1978
+   },
+   "direct": {
+    "psnr": 19.8576,
+    "ssim": 0.8748,
+    "lpips": 0.1117
+   },
+   "gs": {
+    "psnr": 20.0529,
+    "ssim": 0.8814,
+    "lpips": 0.1115
+   }
+  },
+  {
+   "object": "ACE_Coffee_Mug_Kristen_16_oz_cup",
+   "copy_input": {
+    "psnr": 11.9533,
+    "ssim": 0.6515,
+    "lpips": 0.3178
+   },
+   "direct": {
+    "psnr": 15.4193,
+    "ssim": 0.6976,
+    "lpips": 0.275
+   },
+   "gs": {
+    "psnr": 14.8181,
+    "ssim": 0.6861,
+    "lpips": 0.3002
+   }
+  },
+  {
+   "object": "ASICS_GELDirt_Dog_4_SunFlameBlack",
+   "copy_input": {
+    "psnr": 14.3937,
+    "ssim": 0.8195,
+    "lpips": 0.2045
+   },
+   "direct": {
+    "psnr": 22.9901,
+    "ssim": 0.8888,
+    "lpips": 0.0807
+   },
+   "gs": {
+    "psnr": 23.5274,
+    "ssim": 0.9002,
+    "lpips": 0.0791
+   }
+  },
+  {
+   "object": "AllergenFree_JarroDophilus",
+   "copy_input": {
+    "psnr": 20.2469,
+    "ssim": 0.8024,
+    "lpips": 0.138
+   },
+   "direct": {
+    "psnr": 23.8156,
+    "ssim": 0.8467,
+    "lpips": 0.0961
+   },
+   "gs": {
+    "psnr": 24.5128,
+    "ssim": 0.8657,
+    "lpips": 0.0926
+   }
+  },
+  {
+   "object": "Android_Figure_Panda",
+   "copy_input": {
+    "psnr": 13.8224,
+    "ssim": 0.7842,
+    "lpips": 0.1823
+   },
+   "direct": {
+    "psnr": 15.7802,
+    "ssim": 0.8339,
+    "lpips": 0.1502
+   },
+   "gs": {
+    "psnr": 15.7395,
+    "ssim": 0.8333,
+    "lpips": 0.1549
+   }
+  },
+  {
+   "object": "Animal_Planet_Foam_2Headed_Dragon",
+   "copy_input": {
+    "psnr": 13.7955,
+    "ssim": 0.837,
+    "lpips": 0.1736
+   },
+   "direct": {
+    "psnr": 17.5301,
+    "ssim": 0.8845,
+    "lpips": 0.1107
+   },
+   "gs": {
+    "psnr": 17.4299,
+    "ssim": 0.8879,
+    "lpips": 0.1117
+   }
+  },
+  {
+   "object": "Asus_80211ac_DualBand_Gigabit_Wireless_Router_RTAC68R",
+   "copy_input": {
+    "psnr": 8.4995,
+    "ssim": 0.5842,
+    "lpips": 0.3896
+   },
+   "direct": {
+    "psnr": 18.4524,
+    "ssim": 0.7113,
+    "lpips": 0.206
+   },
+   "gs": {
+    "psnr": 17.8476,
+    "ssim": 0.7247,
+    "lpips": 0.2172
+   }
+  },
+  {
+   "object": "Azure_Snake_Tieks_Leather_Snake_Print_Ballet_Flats",
+   "copy_input": {
+    "psnr": 14.557,
+    "ssim": 0.8177,
+    "lpips": 0.1807
+   },
+   "direct": {
+    "psnr": 23.7253,
+    "ssim": 0.8954,
+    "lpips": 0.0699
+   },
+   "gs": {
+    "psnr": 24.4465,
+    "ssim": 0.9053,
+    "lpips": 0.0683
+   }
+  },
+  {
+   "object": "BALANCING_CACTUS",
+   "copy_input": {
+    "psnr": 12.1596,
+    "ssim": 0.7953,
+    "lpips": 0.2388
+   },
+   "direct": {
+    "psnr": 13.1142,
+    "ssim": 0.811,
+    "lpips": 0.2215
+   },
+   "gs": {
+    "psnr": 13.1643,
+    "ssim": 0.8099,
+    "lpips": 0.222
+   }
+  },
+  {
+   "object": "BUNNY_RACER",
+   "copy_input": {
+    "psnr": 11.6308,
+    "ssim": 0.7126,
+    "lpips": 0.3253
+   },
+   "direct": {
+    "psnr": 13.5683,
+    "ssim": 0.7375,
+    "lpips": 0.2879
+   },
+   "gs": {
+    "psnr": 13.3459,
+    "ssim": 0.7275,
+    "lpips": 0.3027
+   }
+  },
+  {
+   "object": "Balderdash_Game",
+   "copy_input": {
+    "psnr": 11.3074,
+    "ssim": 0.6761,
+    "lpips": 0.3613
+   },
+   "direct": {
+    "psnr": 19.3054,
+    "ssim": 0.7299,
+    "lpips": 0.2194
+   },
+   "gs": {
+    "psnr": 18.9156,
+    "ssim": 0.7496,
+    "lpips": 0.2305
+   }
+  },
+  {
+   "object": "Beyonc_Life_is_But_a_Dream_DVD",
+   "copy_input": {
+    "psnr": 13.694,
+    "ssim": 0.7324,
+    "lpips": 0.2349
+   },
+   "direct": {
+    "psnr": 20.6507,
+    "ssim": 0.8239,
+    "lpips": 0.1175
+   },
+   "gs": {
+    "psnr": 21.412,
+    "ssim": 0.839,
+    "lpips": 0.1201
+   }
+  },
+  {
+   "object": "Black_and_Decker_TR3500SD_2Slice_Toaster",
+   "copy_input": {
+    "psnr": 14.7251,
+    "ssim": 0.7338,
+    "lpips": 0.2226
+   },
+   "direct": {
+    "psnr": 17.9619,
+    "ssim": 0.7728,
+    "lpips": 0.1692
+   },
+   "gs": {
+    "psnr": 18.1964,
+    "ssim": 0.7772,
+    "lpips": 0.1806
+   }
+  },
+  {
+   "object": "CASTLE_BLOCKS",
+   "copy_input": {
+    "psnr": 10.2986,
+    "ssim": 0.6725,
+    "lpips": 0.3338
+   },
+   "direct": {
+    "psnr": 13.3454,
+    "ssim": 0.7291,
+    "lpips": 0.2477
+   },
+   "gs": {
+    "psnr": 13.4492,
+    "ssim": 0.7331,
+    "lpips": 0.2456
+   }
+  },
+  {
+   "object": "COAST_GUARD_BOAT",
+   "copy_input": {
+    "psnr": 14.685,
+    "ssim": 0.7924,
+    "lpips": 0.2134
+   },
+   "direct": {
+    "psnr": 16.3775,
+    "ssim": 0.8135,
+    "lpips": 0.2243
+   },
+   "gs": {
+    "psnr": 16.1718,
+    "ssim": 0.8188,
+    "lpips": 0.2269
+   }
+  },
+  {
+   "object": "Chefmate_8_Frypan",
+   "copy_input": {
+    "psnr": 12.8827,
+    "ssim": 0.8673,
+    "lpips": 0.1468
+   },
+   "direct": {
+    "psnr": 18.0763,
+    "ssim": 0.9027,
+    "lpips": 0.0816
+   },
+   "gs": {
+    "psnr": 18.9366,
+    "ssim": 0.9106,
+    "lpips": 0.0745
+   }
+  },
+  {
+   "object": "Closetmaid_Premium_Fabric_Cube_Red",
+   "copy_input": {
+    "psnr": 11.9584,
+    "ssim": 0.6394,
+    "lpips": 0.3957
+   },
+   "direct": {
+    "psnr": 16.495,
+    "ssim": 0.7567,
+    "lpips": 0.2518
+   },
+   "gs": {
+    "psnr": 16.797,
+    "ssim": 0.7634,
+    "lpips": 0.2949
+   }
+  },
+  {
+   "object": "Cole_Hardware_Hammer_Black",
+   "copy_input": {
+    "psnr": 11.4925,
+    "ssim": 0.8678,
+    "lpips": 0.1733
+   },
+   "direct": {
+    "psnr": 18.41,
+    "ssim": 0.9288,
+    "lpips": 0.079
+   },
+   "gs": {
+    "psnr": 18.2763,
+    "ssim": 0.928,
+    "lpips": 0.0786
+   }
+  },
+  {
+   "object": "Cole_Hardware_School_Bell_Solid_Brass_38",
+   "copy_input": {
+    "psnr": 22.6076,
+    "ssim": 0.9163,
+    "lpips": 0.0453
+   },
+   "direct": {
+    "psnr": 24.4734,
+    "ssim": 0.9236,
+    "lpips": 0.0595
+   },
+   "gs": {
+    "psnr": 24.684,
+    "ssim": 0.9304,
+    "lpips": 0.0559
+   }
+  },
+  {
+   "object": "Crazy_Shadow_2",
+   "copy_input": {
+    "psnr": 12.8512,
+    "ssim": 0.7549,
+    "lpips": 0.2299
+   },
+   "direct": {
+    "psnr": 20.5503,
+    "ssim": 0.8513,
+    "lpips": 0.0932
+   },
+   "gs": {
+    "psnr": 21.1321,
+    "ssim": 0.8632,
+    "lpips": 0.0918
+   }
+  },
+  {
+   "object": "DPC_Handmade_Hat_Brown",
+   "copy_input": {
+    "psnr": 16.8631,
+    "ssim": 0.8442,
+    "lpips": 0.1391
+   },
+   "direct": {
+    "psnr": 19.5146,
+    "ssim": 0.8677,
+    "lpips": 0.1164
+   },
+   "gs": {
+    "psnr": 19.2227,
+    "ssim": 0.8769,
+    "lpips": 0.1209
+   }
+  },
+  {
+   "object": "Diamond_Visions_Scissors_Red",
+   "copy_input": {
+    "psnr": 16.442,
+    "ssim": 0.8973,
+    "lpips": 0.1348
+   },
+   "direct": {
+    "psnr": 22.0899,
+    "ssim": 0.9363,
+    "lpips": 0.0684
+   },
+   "gs": {
+    "psnr": 22.7733,
+    "ssim": 0.9424,
+    "lpips": 0.061
+   }
+  },
+  {
+   "object": "Dino_4",
+   "copy_input": {
+    "psnr": 12.7515,
+    "ssim": 0.7951,
+    "lpips": 0.2262
+   },
+   "direct": {
+    "psnr": 14.2506,
+    "ssim": 0.8216,
+    "lpips": 0.1852
+   },
+   "gs": {
+    "psnr": 14.4544,
+    "ssim": 0.8282,
+    "lpips": 0.1834
+   }
+  },
+  {
+   "object": "Down_To_Earth_Orchid_Pot_Ceramic_Lime",
+   "copy_input": {
+    "psnr": 13.0794,
+    "ssim": 0.5746,
+    "lpips": 0.4087
+   },
+   "direct": {
+    "psnr": 18.8282,
+    "ssim": 0.715,
+    "lpips": 0.2325
+   },
+   "gs": {
+    "psnr": 19.5805,
+    "ssim": 0.7445,
+    "lpips": 0.2313
+   }
+  },
+  {
+   "object": "Ecoforms_Plant_Container_S24NATURAL",
+   "copy_input": {
+    "psnr": 19.8933,
+    "ssim": 0.8745,
+    "lpips": 0.09
+   },
+   "direct": {
+    "psnr": 25.5319,
+    "ssim": 0.9115,
+    "lpips": 0.1059
+   },
+   "gs": {
+    "psnr": 26.2049,
+    "ssim": 0.9324,
+    "lpips": 0.1085
+   }
+  },
+  {
+   "object": "Embark_Lunch_Cooler_Blue",
+   "copy_input": {
+    "psnr": 12.6076,
+    "ssim": 0.6981,
+    "lpips": 0.2961
+   },
+   "direct": {
+    "psnr": 16.2718,
+    "ssim": 0.7641,
+    "lpips": 0.221
+   },
+   "gs": {
+    "psnr": 16.2498,
+    "ssim": 0.7754,
+    "lpips": 0.2248
+   }
+  },
+  {
+   "object": "FRACTION_FUN_n4h4qte23QR",
+   "copy_input": {
+    "psnr": 14.7434,
+    "ssim": 0.7237,
+    "lpips": 0.3029
+   },
+   "direct": {
+    "psnr": 18.0997,
+    "ssim": 0.7994,
+    "lpips": 0.1924
+   },
+   "gs": {
+    "psnr": 18.5084,
+    "ssim": 0.8112,
+    "lpips": 0.1911
+   }
+  },
+  {
+   "object": "Focus_8643_Lime_Squeezer_10x35x188_Enamelled_Aluminum_Light",
+   "copy_input": {
+    "psnr": 16.8017,
+    "ssim": 0.9114,
+    "lpips": 0.1332
+   },
+   "direct": {
+    "psnr": 20.0894,
+    "ssim": 0.9336,
+    "lpips": 0.0765
+   },
+   "gs": {
+    "psnr": 20.5652,
+    "ssim": 0.9382,
+    "lpips": 0.0706
+   }
+  },
+  {
+   "object": "Full_Circle_Happy_Scraps_Out_Collector_Gray",
+   "copy_input": {
+    "psnr": 11.9831,
+    "ssim": 0.7586,
+    "lpips": 0.2903
+   },
+   "direct": {
+    "psnr": 14.8258,
+    "ssim": 0.8111,
+    "lpips": 0.2031
+   },
+   "gs": {
+    "psnr": 15.2466,
+    "ssim": 0.8125,
+    "lpips": 0.2133
+   }
+  },
+  {
+   "object": "GRANDFATHER_DOLL",
+   "copy_input": {
+    "psnr": 14.78,
+    "ssim": 0.8492,
+    "lpips": 0.1429
+   },
+   "direct": {
+    "psnr": 16.8452,
+    "ssim": 0.8633,
+    "lpips": 0.127
+   },
+   "gs": {
+    "psnr": 16.9577,
+    "ssim": 0.8699,
+    "lpips": 0.1237
+   }
+  },
+  {
+   "object": "Great_Dinos_Triceratops_Toy",
+   "copy_input": {
+    "psnr": 18.5975,
+    "ssim": 0.8656,
+    "lpips": 0.1489
+   },
+   "direct": {
+    "psnr": 17.9108,
+    "ssim": 0.8542,
+    "lpips": 0.154
+   },
+   "gs": {
+    "psnr": 17.6445,
+    "ssim": 0.8459,
+    "lpips": 0.1658
+   }
+  },
+  {
+   "object": "Guardians_of_the_Galaxy_Galactic_Battlers_Rocket_Raccoon_Figure",
+   "copy_input": {
+    "psnr": 11.3355,
+    "ssim": 0.6926,
+    "lpips": 0.2862
+   },
+   "direct": {
+    "psnr": 13.6301,
+    "ssim": 0.7628,
+    "lpips": 0.21
+   },
+   "gs": {
+    "psnr": 13.7444,
+    "ssim": 0.7665,
+    "lpips": 0.2125
+   }
+  },
+  {
+   "object": "HeavyDuty_Flashlight",
+   "copy_input": {
+    "psnr": 17.2145,
+    "ssim": 0.871,
+    "lpips": 0.1037
+   },
+   "direct": {
+    "psnr": 20.74,
+    "ssim": 0.8979,
+    "lpips": 0.0798
+   },
+   "gs": {
+    "psnr": 20.9719,
+    "ssim": 0.9046,
+    "lpips": 0.0787
+   }
+  },
+  {
+   "object": "Hilary",
+   "copy_input": {
+    "psnr": 11.869,
+    "ssim": 0.7844,
+    "lpips": 0.2521
+   },
+   "direct": {
+    "psnr": 20.7736,
+    "ssim": 0.8956,
+    "lpips": 0.0999
+   },
+   "gs": {
+    "psnr": 21.2272,
+    "ssim": 0.905,
+    "lpips": 0.099
+   }
+  },
+  {
+   "object": "In_Green_Company_Surface_Saver_Ring_10_Terra_Cotta",
+   "copy_input": {
+    "psnr": 17.9294,
+    "ssim": 0.8177,
+    "lpips": 0.0878
+   },
+   "direct": {
+    "psnr": 19.9395,
+    "ssim": 0.8491,
+    "lpips": 0.081
+   },
+   "gs": {
+    "psnr": 19.4923,
+    "ssim": 0.8462,
+    "lpips": 0.0863
+   }
+  },
+  {
+   "object": "JBL_Charge_Speaker_portable_wireless_wired_Green",
+   "copy_input": {
+    "psnr": 12.2203,
+    "ssim": 0.7762,
+    "lpips": 0.2908
+   },
+   "direct": {
+    "psnr": 18.7703,
+    "ssim": 0.8351,
+    "lpips": 0.144
+   },
+   "gs": {
+    "psnr": 19.1177,
+    "ssim": 0.8489,
+    "lpips": 0.1392
+   }
+  },
+  {
+   "object": "KITCHEN_SET_CLASSIC_40HwCHfeG0H",
+   "copy_input": {
+    "psnr": 10.5706,
+    "ssim": 0.6576,
+    "lpips": 0.4282
+   },
+   "direct": {
+    "psnr": 15.0226,
+    "ssim": 0.7622,
+    "lpips": 0.2634
+   },
+   "gs": {
+    "psnr": 15.3143,
+    "ssim": 0.7675,
+    "lpips": 0.2656
+   }
+  },
+  {
+   "object": "Kingston_DT4000MR_G2_Management_Ready_USB_64GB",
+   "copy_input": {
+    "psnr": 12.1232,
+    "ssim": 0.8496,
+    "lpips": 0.1816
+   },
+   "direct": {
+    "psnr": 20.3867,
+    "ssim": 0.9183,
+    "lpips": 0.062
+   },
+   "gs": {
+    "psnr": 20.0713,
+    "ssim": 0.9233,
+    "lpips": 0.0583
+   }
+  },
+  {
+   "object": "LACING_SHEEP",
+   "copy_input": {
+    "psnr": 17.0079,
+    "ssim": 0.8064,
+    "lpips": 0.1909
+   },
+   "direct": {
+    "psnr": 20.3286,
+    "ssim": 0.8551,
+    "lpips": 0.1288
+   },
+   "gs": {
+    "psnr": 20.625,
+    "ssim": 0.8622,
+    "lpips": 0.1309
+   }
+  },
+  {
+   "object": "Lalaloopsy_Peanut_Big_Top_Tricycle",
+   "copy_input": {
+    "psnr": 13.3515,
+    "ssim": 0.7105,
+    "lpips": 0.3003
+   },
+   "direct": {
+    "psnr": 14.9773,
+    "ssim": 0.7356,
+    "lpips": 0.2462
+   },
+   "gs": {
+    "psnr": 15.0682,
+    "ssim": 0.7332,
+    "lpips": 0.2522
+   }
+  },
+  {
+   "object": "Lovable_Huggable_Cuddly_Boutique_Teddy_Bear_Beige",
+   "copy_input": {
+    "psnr": 15.2372,
+    "ssim": 0.7817,
+    "lpips": 0.1874
+   },
+   "direct": {
+    "psnr": 17.7536,
+    "ssim": 0.8235,
+    "lpips": 0.1349
+   },
+   "gs": {
+    "psnr": 17.8653,
+    "ssim": 0.8315,
+    "lpips": 0.1371
+   }
+  },
+  {
+   "object": "MINI_ROLLER",
+   "copy_input": {
+    "psnr": 11.4109,
+    "ssim": 0.6985,
+    "lpips": 0.3484
+   },
+   "direct": {
+    "psnr": 16.5111,
+    "ssim": 0.7764,
+    "lpips": 0.1983
+   },
+   "gs": {
+    "psnr": 17.0736,
+    "ssim": 0.7835,
+    "lpips": 0.1985
+   }
+  },
+  {
+   "object": "Marc_Anthony_Skip_Professional_Oil_of_Morocco_Conditioner_with_Argan_Oil",
+   "copy_input": {
+    "psnr": 18.3842,
+    "ssim": 0.8815,
+    "lpips": 0.1293
+   },
+   "direct": {
+    "psnr": 19.9764,
+    "ssim": 0.8867,
+    "lpips": 0.1038
+   },
+   "gs": {
+    "psnr": 20.4028,
+    "ssim": 0.8944,
+    "lpips": 0.1015
+   }
+  },
+  {
+   "object": "Marvel_Avengers_Titan_Hero_Series_Doctor_Doom",
+   "copy_input": {
+    "psnr": 14.8988,
+    "ssim": 0.8409,
+    "lpips": 0.1618
+   },
+   "direct": {
+    "psnr": 17.6489,
+    "ssim": 0.8486,
+    "lpips": 0.1453
+   },
+   "gs": {
+    "psnr": 17.6082,
+    "ssim": 0.8561,
+    "lpips": 0.1442
+   }
+  },
+  {
+   "object": "Melissa_Doug_Felt_Food_Pizza_Set",
+   "copy_input": {
+    "psnr": 16.465,
+    "ssim": 0.7582,
+    "lpips": 0.1691
+   },
+   "direct": {
+    "psnr": 19.0913,
+    "ssim": 0.7866,
+    "lpips": 0.1317
+   },
+   "gs": {
+    "psnr": 19.1117,
+    "ssim": 0.7946,
+    "lpips": 0.1353
+   }
+  },
+  {
+   "object": "Mens_Gold_Cup_ASV_Dress_Casual_Venetian_in_Dark_Brown_Leather",
+   "copy_input": {
+    "psnr": 12.502,
+    "ssim": 0.8203,
+    "lpips": 0.1887
+   },
+   "direct": {
+    "psnr": 22.6838,
+    "ssim": 0.917,
+    "lpips": 0.0641
+   },
+   "gs": {
+    "psnr": 23.7328,
+    "ssim": 0.9292,
+    "lpips": 0.0588
+   }
+  },
+  {
+   "object": "My_Little_Pony_Princess_Celestia",
+   "copy_input": {
+    "psnr": 13.8031,
+    "ssim": 0.668,
+    "lpips": 0.3206
+   },
+   "direct": {
+    "psnr": 17.1045,
+    "ssim": 0.7489,
+    "lpips": 0.2279
+   },
+   "gs": {
+    "psnr": 17.161,
+    "ssim": 0.7532,
+    "lpips": 0.2336
+   }
+  },
+  {
+   "object": "Nescafe_Tasters_Choice_Instant_Coffee_Decaf_House_Blend_Light_7_oz",
+   "copy_input": {
+    "psnr": 16.0545,
+    "ssim": 0.7847,
+    "lpips": 0.1774
+   },
+   "direct": {
+    "psnr": 17.5893,
+    "ssim": 0.815,
+    "lpips": 0.1555
+   },
+   "gs": {
+    "psnr": 18.0126,
+    "ssim": 0.8321,
+    "lpips": 0.1525
+   }
+  },
+  {
+   "object": "Nickelodeon_Teenage_Mutant_Ninja_Turtles_Leonardo",
+   "copy_input": {
+    "psnr": 10.7415,
+    "ssim": 0.6457,
+    "lpips": 0.353
+   },
+   "direct": {
+    "psnr": 13.9613,
+    "ssim": 0.7429,
+    "lpips": 0.2478
+   },
+   "gs": {
+    "psnr": 13.8246,
+    "ssim": 0.7467,
+    "lpips": 0.2562
+   }
+  },
+  {
+   "object": "Nikon_1_AW1_w11275mm_Lens_Silver",
+   "copy_input": {
+    "psnr": 17.9983,
+    "ssim": 0.5969,
+    "lpips": 0.1603
+   },
+   "direct": {
+    "psnr": 19.7435,
+    "ssim": 0.6706,
+    "lpips": 0.1862
+   },
+   "gs": {
+    "psnr": 20.617,
+    "ssim": 0.6804,
+    "lpips": 0.2123
+   }
+  },
+  {
+   "object": "Nintendo_Yoshi_Action_Figure",
+   "copy_input": {
+    "psnr": 14.1764,
+    "ssim": 0.7964,
+    "lpips": 0.2102
+   },
+   "direct": {
+    "psnr": 16.1377,
+    "ssim": 0.8129,
+    "lpips": 0.1719
+   },
+   "gs": {
+    "psnr": 16.0891,
+    "ssim": 0.815,
+    "lpips": 0.1784
+   }
+  },
+  {
+   "object": "OWL_SORTER",
+   "copy_input": {
+    "psnr": 14.1185,
+    "ssim": 0.7514,
+    "lpips": 0.3459
+   },
+   "direct": {
+    "psnr": 17.6912,
+    "ssim": 0.782,
+    "lpips": 0.2769
+   },
+   "gs": {
+    "psnr": 17.8712,
+    "ssim": 0.782,
+    "lpips": 0.2792
+   }
+  },
+  {
+   "object": "Ocedar_Snap_On_Dust_Pan_And_Brush_1_ct",
+   "copy_input": {
+    "psnr": 17.7483,
+    "ssim": 0.8336,
+    "lpips": 0.191
+   },
+   "direct": {
+    "psnr": 22.2148,
+    "ssim": 0.8854,
+    "lpips": 0.126
+   },
+   "gs": {
+    "psnr": 22.1653,
+    "ssim": 0.8854,
+    "lpips": 0.1298
+   }
+  },
+  {
+   "object": "Olive_Kids_Dinosaur_Land_Pack_n_Snack",
+   "copy_input": {
+    "psnr": 10.7587,
+    "ssim": 0.531,
+    "lpips": 0.3998
+   },
+   "direct": {
+    "psnr": 15.785,
+    "ssim": 0.6767,
+    "lpips": 0.2837
+   },
+   "gs": {
+    "psnr": 16.1499,
+    "ssim": 0.7004,
+    "lpips": 0.2925
+   }
+  },
+  {
+   "object": "Ortho_Forward_Facing",
+   "copy_input": {
+    "psnr": 13.5788,
+    "ssim": 0.727,
+    "lpips": 0.3024
+   },
+   "direct": {
+    "psnr": 15.7197,
+    "ssim": 0.7757,
+    "lpips": 0.2507
+   },
+   "gs": {
+    "psnr": 15.181,
+    "ssim": 0.7387,
+    "lpips": 0.283
+   }
+  },
+  {
+   "object": "Ortho_Forward_Facing_QCaor9ImJ2G",
+   "copy_input": {
+    "psnr": 12.9713,
+    "ssim": 0.5997,
+    "lpips": 0.3208
+   },
+   "direct": {
+    "psnr": 15.6517,
+    "ssim": 0.6552,
+    "lpips": 0.2714
+   },
+   "gs": {
+    "psnr": 15.3185,
+    "ssim": 0.6511,
+    "lpips": 0.3044
+   }
+  },
+  {
+   "object": "PINEAPPLE_MARACA_6_PCSSET",
+   "copy_input": {
+    "psnr": 15.5031,
+    "ssim": 0.8236,
+    "lpips": 0.1988
+   },
+   "direct": {
+    "psnr": 20.8509,
+    "ssim": 0.878,
+    "lpips": 0.1098
+   },
+   "gs": {
+    "psnr": 21.1724,
+    "ssim": 0.8909,
+    "lpips": 0.1095
+   }
+  },
+  {
+   "object": "Pennington_Electric_Pot_Cabana_4",
+   "copy_input": {
+    "psnr": 19.1474,
+    "ssim": 0.8054,
+    "lpips": 0.1938
+   },
+   "direct": {
+    "psnr": 20.9858,
+    "ssim": 0.8827,
+    "lpips": 0.2039
+   },
+   "gs": {
+    "psnr": 20.9095,
+    "ssim": 0.8935,
+    "lpips": 0.2077
+   }
+  },
+  {
+   "object": "Perricone_MD_Hypoallergenic_Firming_Eye_Cream_05_oz",
+   "copy_input": {
+    "psnr": 16.4854,
+    "ssim": 0.5752,
+    "lpips": 0.4825
+   },
+   "direct": {
+    "psnr": 21.4459,
+    "ssim": 0.7058,
+    "lpips": 0.3133
+   },
+   "gs": {
+    "psnr": 21.0482,
+    "ssim": 0.7329,
+    "lpips": 0.331
+   }
+  },
+  {
+   "object": "Playmates_Industrial_CoSplinter_Teenage_Mutant_Ninja_Turtle_Action_Figure",
+   "copy_input": {
+    "psnr": 14.4982,
+    "ssim": 0.774,
+    "lpips": 0.2205
+   },
+   "direct": {
+    "psnr": 16.102,
+    "ssim": 0.8169,
+    "lpips": 0.1809
+   },
+   "gs": {
+    "psnr": 16.283,
+    "ssim": 0.8196,
+    "lpips": 0.1816
+   }
+  },
+  {
+   "object": "Pokmon_X_Nintendo_3DS_Game",
+   "copy_input": {
+    "psnr": 16.0311,
+    "ssim": 0.6906,
+    "lpips": 0.2893
+   },
+   "direct": {
+    "psnr": 22.0167,
+    "ssim": 0.7883,
+    "lpips": 0.1518
+   },
+   "gs": {
+    "psnr": 21.9672,
+    "ssim": 0.8044,
+    "lpips": 0.1576
+   }
+  },
+  {
+   "object": "Predator_LZ_TRX_FG",
+   "copy_input": {
+    "psnr": 15.8559,
+    "ssim": 0.8328,
+    "lpips": 0.1927
+   },
+   "direct": {
+    "psnr": 22.7926,
+    "ssim": 0.9031,
+    "lpips": 0.0848
+   },
+   "gs": {
+    "psnr": 23.6012,
+    "ssim": 0.9134,
+    "lpips": 0.082
+   }
+  },
+  {
+   "object": "REEF_BRAIDED_CUSHION",
+   "copy_input": {
+    "psnr": 12.6322,
+    "ssim": 0.8608,
+    "lpips": 0.1489
+   },
+   "direct": {
+    "psnr": 20.7545,
+    "ssim": 0.9334,
+    "lpips": 0.0584
+   },
+   "gs": {
+    "psnr": 20.9703,
+    "ssim": 0.9391,
+    "lpips": 0.0555
+   }
+  },
+  {
+   "object": "Razer_Abyssus_Ambidextrous_Gaming_Mouse",
+   "copy_input": {
+    "psnr": 12.0016,
+    "ssim": 0.8104,
+    "lpips": 0.1991
+   },
+   "direct": {
+    "psnr": 17.5357,
+    "ssim": 0.8859,
+    "lpips": 0.1009
+   },
+   "gs": {
+    "psnr": 17.6768,
+    "ssim": 0.8902,
+    "lpips": 0.0988
+   }
+  },
+  {
+   "object": "Razer_Naga_MMO_Gaming_Mouse",
+   "copy_input": {
+    "psnr": 12.7251,
+    "ssim": 0.8727,
+    "lpips": 0.1429
+   },
+   "direct": {
+    "psnr": 21.1124,
+    "ssim": 0.9387,
+    "lpips": 0.0532
+   },
+   "gs": {
+    "psnr": 21.688,
+    "ssim": 0.9413,
+    "lpips": 0.0511
+   }
+  },
+  {
+   "object": "Reebok_CLASSIC_LEGACY_II",
+   "copy_input": {
+    "psnr": 11.097,
+    "ssim": 0.7325,
+    "lpips": 0.2662
+   },
+   "direct": {
+    "psnr": 19.9155,
+    "ssim": 0.8601,
+    "lpips": 0.1094
+   },
+   "gs": {
+    "psnr": 20.1593,
+    "ssim": 0.8649,
+    "lpips": 0.1124
+   }
+  },
+  {
+   "object": "Reebok_STUDIO_BEAT_LOW_V",
+   "copy_input": {
+    "psnr": 11.935,
+    "ssim": 0.8013,
+    "lpips": 0.1936
+   },
+   "direct": {
+    "psnr": 22.0153,
+    "ssim": 0.9006,
+    "lpips": 0.071
+   },
+   "gs": {
+    "psnr": 22.7374,
+    "ssim": 0.9138,
+    "lpips": 0.0682
+   }
+  },
+  {
+   "object": "Retail_Leadership_Summit_tQFCizMt6g0",
+   "copy_input": {
+    "psnr": 16.5576,
+    "ssim": 0.7813,
+    "lpips": 0.1418
+   },
+   "direct": {
+    "psnr": 18.236,
+    "ssim": 0.7859,
+    "lpips": 0.1373
+   },
+   "gs": {
+    "psnr": 18.3652,
+    "ssim": 0.8056,
+    "lpips": 0.1434
+   }
+  },
+  {
+   "object": "Room_Essentials_Mug_White_Yellow",
+   "copy_input": {
+    "psnr": 15.2541,
+    "ssim": 0.7879,
+    "lpips": 0.2982
+   },
+   "direct": {
+    "psnr": 15.744,
+    "ssim": 0.8144,
+    "lpips": 0.2515
+   },
+   "gs": {
+    "psnr": 15.9661,
+    "ssim": 0.8084,
+    "lpips": 0.2587
+   }
+  },
+  {
+   "object": "SANDWICH_MEAL",
+   "copy_input": {
+    "psnr": 15.9077,
+    "ssim": 0.7568,
+    "lpips": 0.2465
+   },
+   "direct": {
+    "psnr": 19.0832,
+    "ssim": 0.8017,
+    "lpips": 0.1836
+   },
+   "gs": {
+    "psnr": 19.176,
+    "ssim": 0.8084,
+    "lpips": 0.1896
+   }
+  },
+  {
+   "object": "SNAIL_MEASURING_TAPE",
+   "copy_input": {
+    "psnr": 15.2088,
+    "ssim": 0.8643,
+    "lpips": 0.1872
+   },
+   "direct": {
+    "psnr": 22.2147,
+    "ssim": 0.9167,
+    "lpips": 0.0864
+   },
+   "gs": {
+    "psnr": 22.5124,
+    "ssim": 0.9196,
+    "lpips": 0.0836
+   }
+  },
+  {
+   "object": "Santa_Cruz_Mens_G7kQXK7cIky",
+   "copy_input": {
+    "psnr": 13.7584,
+    "ssim": 0.8302,
+    "lpips": 0.1837
+   },
+   "direct": {
+    "psnr": 23.2358,
+    "ssim": 0.9128,
+    "lpips": 0.0685
+   },
+   "gs": {
+    "psnr": 24.0198,
+    "ssim": 0.9259,
+    "lpips": 0.0653
+   }
+  },
+  {
+   "object": "Schleich_Bald_Eagle",
+   "copy_input": {
+    "psnr": 11.0151,
+    "ssim": 0.6733,
+    "lpips": 0.3023
+   },
+   "direct": {
+    "psnr": 12.3107,
+    "ssim": 0.7213,
+    "lpips": 0.2483
+   },
+   "gs": {
+    "psnr": 12.3326,
+    "ssim": 0.7295,
+    "lpips": 0.2502
+   }
+  },
+  {
+   "object": "Schleich_S_Bayala_Unicorn_70432",
+   "copy_input": {
+    "psnr": 15.3998,
+    "ssim": 0.7851,
+    "lpips": 0.2162
+   },
+   "direct": {
+    "psnr": 20.0906,
+    "ssim": 0.8626,
+    "lpips": 0.1205
+   },
+   "gs": {
+    "psnr": 20.4713,
+    "ssim": 0.8683,
+    "lpips": 0.1187
+   }
+  },
+  {
+   "object": "Sea_to_Summit_Xl_Bowl",
+   "copy_input": {
+    "psnr": 18.2353,
+    "ssim": 0.809,
+    "lpips": 0.1031
+   },
+   "direct": {
+    "psnr": 22.8243,
+    "ssim": 0.8848,
+    "lpips": 0.0788
+   },
+   "gs": {
+    "psnr": 21.75,
+    "ssim": 0.8748,
+    "lpips": 0.1096
+   }
+  },
+  {
+   "object": "Shark",
+   "copy_input": {
+    "psnr": 13.836,
+    "ssim": 0.8396,
+    "lpips": 0.1879
+   },
+   "direct": {
+    "psnr": 17.8526,
+    "ssim": 0.8857,
+    "lpips": 0.1213
+   },
+   "gs": {
+    "psnr": 17.8951,
+    "ssim": 0.8883,
+    "lpips": 0.12
+   }
+  },
+  {
+   "object": "Simon_Swipe_Game",
+   "copy_input": {
+    "psnr": 13.9895,
+    "ssim": 0.7673,
+    "lpips": 0.1659
+   },
+   "direct": {
+    "psnr": 18.4873,
+    "ssim": 0.8333,
+    "lpips": 0.104
+   },
+   "gs": {
+    "psnr": 18.5703,
+    "ssim": 0.8377,
+    "lpips": 0.108
+   }
+  },
+  {
+   "object": "Sonny_School_Bus",
+   "copy_input": {
+    "psnr": 11.1049,
+    "ssim": 0.618,
+    "lpips": 0.4042
+   },
+   "direct": {
+    "psnr": 15.0268,
+    "ssim": 0.7097,
+    "lpips": 0.2682
+   },
+   "gs": {
+    "psnr": 14.9792,
+    "ssim": 0.7205,
+    "lpips": 0.2755
+   }
+  },
+  {
+   "object": "Spectrum_Wall_Mount",
+   "copy_input": {
+    "psnr": 17.6992,
+    "ssim": 0.7826,
+    "lpips": 0.2256
+   },
+   "direct": {
+    "psnr": 20.236,
+    "ssim": 0.8377,
+    "lpips": 0.1666
+   },
+   "gs": {
+    "psnr": 20.3891,
+    "ssim": 0.8559,
+    "lpips": 0.1674
+   }
+  },
+  {
+   "object": "Spritz_Easter_Basket_Plastic_Teal",
+   "copy_input": {
+    "psnr": 19.256,
+    "ssim": 0.8234,
+    "lpips": 0.1959
+   },
+   "direct": {
+    "psnr": 18.23,
+    "ssim": 0.8313,
+    "lpips": 0.187
+   },
+   "gs": {
+    "psnr": 18.5597,
+    "ssim": 0.8567,
+    "lpips": 0.2001
+   }
+  },
+  {
+   "object": "Sterilite_Caddy_Blue_Sky_17_58_x_12_58_x_9_14",
+   "copy_input": {
+    "psnr": 16.8346,
+    "ssim": 0.8133,
+    "lpips": 0.1542
+   },
+   "direct": {
+    "psnr": 18.3255,
+    "ssim": 0.8335,
+    "lpips": 0.1736
+   },
+   "gs": {
+    "psnr": 18.1766,
+    "ssim": 0.8385,
+    "lpips": 0.1818
+   }
+  },
+  {
+   "object": "TURBOPROP_AIRPLANE_WITH_PILOT",
+   "copy_input": {
+    "psnr": 12.8714,
+    "ssim": 0.6956,
+    "lpips": 0.3228
+   },
+   "direct": {
+    "psnr": 14.6675,
+    "ssim": 0.7475,
+    "lpips": 0.2674
+   },
+   "gs": {
+    "psnr": 14.8352,
+    "ssim": 0.7457,
+    "lpips": 0.2743
+   }
+  },
+  {
+   "object": "Target_Basket_Medium",
+   "copy_input": {
+    "psnr": 15.9503,
+    "ssim": 0.3963,
+    "lpips": 0.4067
+   },
+   "direct": {
+    "psnr": 20.2987,
+    "ssim": 0.5242,
+    "lpips": 0.3129
+   },
+   "gs": {
+    "psnr": 20.3563,
+    "ssim": 0.5373,
+    "lpips": 0.3472
+   }
+  },
+  {
+   "object": "Thomas_Friends_Wooden_Railway_Ascending_Track_Riser_Pack",
+   "copy_input": {
+    "psnr": 17.4641,
+    "ssim": 0.8933,
+    "lpips": 0.151
+   },
+   "direct": {
+    "psnr": 19.328,
+    "ssim": 0.8942,
+    "lpips": 0.112
+   },
+   "gs": {
+    "psnr": 19.3194,
+    "ssim": 0.9001,
+    "lpips": 0.1093
+   }
+  },
+  {
+   "object": "Threshold_Bamboo_Ceramic_Soap_Dish",
+   "copy_input": {
+    "psnr": 14.605,
+    "ssim": 0.7507,
+    "lpips": 0.2867
+   },
+   "direct": {
+    "psnr": 21.1033,
+    "ssim": 0.8336,
+    "lpips": 0.146
+   },
+   "gs": {
+    "psnr": 21.6471,
+    "ssim": 0.8494,
+    "lpips": 0.152
+   }
+  },
+  {
+   "object": "Threshold_Porcelain_Coffee_Mug_All_Over_Bead_White",
+   "copy_input": {
+    "psnr": 17.1416,
+    "ssim": 0.7993,
+    "lpips": 0.2685
+   },
+   "direct": {
+    "psnr": 17.8182,
+    "ssim": 0.8131,
+    "lpips": 0.2446
+   },
+   "gs": {
+    "psnr": 17.8498,
+    "ssim": 0.8229,
+    "lpips": 0.2472
+   }
+  },
+  {
+   "object": "Threshold_Porcelain_Spoon_Rest_White",
+   "copy_input": {
+    "psnr": 19.5931,
+    "ssim": 0.8983,
+    "lpips": 0.1657
+   },
+   "direct": {
+    "psnr": 22.7278,
+    "ssim": 0.9159,
+    "lpips": 0.0998
+   },
+   "gs": {
+    "psnr": 23.2793,
+    "ssim": 0.9221,
+    "lpips": 0.0954
+   }
+  },
+  {
+   "object": "Top_Paw_Dog_Bow_Bone_Ceramic_13_fl_oz_total",
+   "copy_input": {
+    "psnr": 17.9334,
+    "ssim": 0.7669,
+    "lpips": 0.1533
+   },
+   "direct": {
+    "psnr": 20.4414,
+    "ssim": 0.8397,
+    "lpips": 0.1331
+   },
+   "gs": {
+    "psnr": 19.7277,
+    "ssim": 0.833,
+    "lpips": 0.1468
+   }
+  },
+  {
+   "object": "Toysmith_Windem_Up_Flippin_Animals_Dog",
+   "copy_input": {
+    "psnr": 15.0019,
+    "ssim": 0.7296,
+    "lpips": 0.2876
+   },
+   "direct": {
+    "psnr": 16.0591,
+    "ssim": 0.783,
+    "lpips": 0.246
+   },
+   "gs": {
+    "psnr": 15.776,
+    "ssim": 0.7637,
+    "lpips": 0.2632
+   }
+  },
+  {
+   "object": "Travel_Mate_P_series_Notebook",
+   "copy_input": {
+    "psnr": 9.0863,
+    "ssim": 0.6507,
+    "lpips": 0.3512
+   },
+   "direct": {
+    "psnr": 14.1907,
+    "ssim": 0.7783,
+    "lpips": 0.1801
+   },
+   "gs": {
+    "psnr": 13.1921,
+    "ssim": 0.7708,
+    "lpips": 0.202
+   }
+  },
+  {
+   "object": "UGG_Classic_Tall_Womens_Boots_Chestnut_7",
+   "copy_input": {
+    "psnr": 10.8854,
+    "ssim": 0.7472,
+    "lpips": 0.2965
+   },
+   "direct": {
+    "psnr": 21.7031,
+    "ssim": 0.8922,
+    "lpips": 0.0971
+   },
+   "gs": {
+    "psnr": 21.8062,
+    "ssim": 0.8984,
+    "lpips": 0.1015
+   }
+  },
+  {
+   "object": "Vtech_Roll_Learn_Turtle",
+   "copy_input": {
+    "psnr": 13.5183,
+    "ssim": 0.739,
+    "lpips": 0.277
+   },
+   "direct": {
+    "psnr": 17.0688,
+    "ssim": 0.8045,
+    "lpips": 0.183
+   },
+   "gs": {
+    "psnr": 17.1714,
+    "ssim": 0.8102,
+    "lpips": 0.1838
+   }
+  },
+  {
+   "object": "W_Lou_z0dkC78niiZ",
+   "copy_input": {
+    "psnr": 9.6392,
+    "ssim": 0.7565,
+    "lpips": 0.2902
+   },
+   "direct": {
+    "psnr": 17.6488,
+    "ssim": 0.8625,
+    "lpips": 0.1361
+   },
+   "gs": {
+    "psnr": 17.6147,
+    "ssim": 0.8671,
+    "lpips": 0.1362
+   }
+  },
+  {
+   "object": "Wilton_Pearlized_Sugar_Sprinkles_525_oz_Gold",
+   "copy_input": {
+    "psnr": 23.6551,
+    "ssim": 0.8793,
+    "lpips": 0.0757
+   },
+   "direct": {
+    "psnr": 25.7687,
+    "ssim": 0.8926,
+    "lpips": 0.0731
+   },
+   "gs": {
+    "psnr": 26.4342,
+    "ssim": 0.9065,
+    "lpips": 0.0705
+   }
+  },
+  {
+   "object": "Womens_Cloud_Logo_Authentic_Original_Boat_Shoe_in_Black_Supersoft_cZR022qFI4k",
+   "copy_input": {
+    "psnr": 13.5097,
+    "ssim": 0.816,
+    "lpips": 0.1796
+   },
+   "direct": {
+    "psnr": 23.3304,
+    "ssim": 0.9049,
+    "lpips": 0.0628
+   },
+   "gs": {
+    "psnr": 24.1535,
+    "ssim": 0.9168,
+    "lpips": 0.0575
+   }
+  },
+  {
+   "object": "Womens_Teva_Capistrano_Bootie",
+   "copy_input": {
+    "psnr": 10.5737,
+    "ssim": 0.7555,
+    "lpips": 0.2596
+   },
+   "direct": {
+    "psnr": 21.1615,
+    "ssim": 0.8931,
+    "lpips": 0.0863
+   },
+   "gs": {
+    "psnr": 21.4168,
+    "ssim": 0.9,
+    "lpips": 0.0871
+   }
+  }
+ ]
+}
