@@ -1,0 +1,80 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>What can the Sphere Encoder 2 latent do? — CMSC673 capstone</title>
+<meta name="description" content="Four studies of what a pretrained Sphere Encoder 2 latent can do beyond generating images: intrinsic properties, noise removal, 3D, and audio-visual generation.">
+<link rel="stylesheet" href="assets/site.css">
+</head>
+<body>
+<header class="topbar"><div class="in">
+  <a class="brand" href="index.html">Sphere Encoder 2 · CMSC673</a>
+  <a class="nav" href="projects/01-intrinsic.html">01 Intrinsic</a>
+  <a class="nav" href="projects/02-noise-removal.html">02 Noise removal</a>
+  <a class="nav" href="projects/03-3d-visualization.html">03 3D</a>
+  <a class="nav" href="projects/04-audio-visual.html">04 Audio-visual</a>
+  <a class="nav" href="https://github.com/kaousheik-26/cmsc673-sphere-encoder">GitHub</a>
+</div></header>
+<main>
+  <div class="hero">
+    <div class="kicker">CMSC673 · Capstone in Machine Learning</div>
+    <h1>What can a Sphere Encoder 2 latent do beyond generating images?</h1>
+    <p class="lead">Sphere Encoder 2 (SE2) maps an image to a latent on a sphere (256 tokens × 384 channels for a
+      256 × 256 image) and decodes it back in one step. We take the pretrained model and ask four questions about that
+      latent: what it already knows, whether it can clean up damaged images, whether it can support 3D, and whether it can
+      generate sound, and pictures that are also sound.</p>
+    <div class="btns">
+      <a class="btn solid" href="#projects">The four studies</a>
+      <a class="btn" href="https://github.com/kaousheik-26/cmsc673-sphere-encoder">Code on GitHub</a>
+    </div>
+  </div>
+
+  <section id="projects">
+    <h2>The four studies</h2>
+    <p class="muted">Each study has its own folder in the repository, with a user guide, code and unit tests.</p>
+    <div class="cards">
+      <a class="card" href="projects/01-intrinsic.html">
+        <div class="thumb" style="background-image:url('01_intrinsic/experiments/intrinsics/assets/depth-unseen-categories/geodesic_unseen_overview.png');background-position:center top"></div>
+        <div class="body"><div class="num">01</div><h3>Intrinsic properties</h3><p>One learned move in the latent makes the frozen decoder draw approximate depth maps and sky masks, but not good normals or full segmentation. Image latents sit in a narrow shared cone, and A → B → A class edits keep most of an image's content.</p></div>
+      </a>
+      <a class="card" href="projects/02-noise-removal.html">
+        <div class="thumb" style="background-image:url('02_noise_removal/inverse/figures/direct_fix.jpg');background-position:left top"></div>
+        <div class="body"><div class="num">02</div><h3>Noise removal</h3><p>With no restoration training, the pretrained encoder repairs blurred, noisy, hazy and overexposed photos, by an anchored encode → noise → decode loop or a one-step latent fix. The same fix does not remove Gaussian-splat artifacts.</p></div>
+      </a>
+      <a class="card" href="projects/03-3d-visualization.html">
+        <div class="thumb" style="background-image:url('03_3d_visualization/se3d/results/one_image_to_3d/best20/05_Mens_Gold_Cup_ASV_Dress_Casual_Venetian_in_Dark_Brown_Leather.png');background-position:center"></div>
+        <div class="body"><div class="num">03</div><h3>3D visualization</h3><p>Small models trained inside the frozen latent turn one photo into a 3D object, render new views of a scene from 2 posed images, and generate 12 consistent views of an object from a caption.</p></div>
+      </a>
+      <a class="card" href="projects/04-audio-visual.html">
+        <div class="thumb" style="background-image:url('04_audio_visual_generation/audio_text/pages/its/m/t_train_cow_moo.webp');background-position:center"></div>
+        <div class="body"><div class="num">04</div><h3>Audio-visual generation</h3><p>Mel spectrograms drawn as 256 × 256 images let SE2 plus a latent diffusion model generate sounds of 14 event classes, and a distilled SE2 student makes “images that sound” about 8× faster than its teacher, though less accurately.</p></div>
+      </a>
+    </div>
+  </section>
+
+  <section id="sphere-encoder">
+    <h2>Background: the Sphere Encoder</h2>
+    <p>The Sphere Encoder is an image autoencoder whose latent lives on a sphere. Its encoder turns an image into a latent,
+      the latent is normalised onto the sphere, and its decoder turns any point on that sphere back into an image. Because
+      random points on the sphere also decode to images, the same model is a one-step generator, and moving a latent a
+      little and decoding again is a natural way to edit, repair or probe it. All four studies build on the released
+      checkpoints; the shared model code is in
+      <a href="https://github.com/kaousheik-26/cmsc673-sphere-encoder/tree/main/sphere"><code>sphere/</code></a>.</p>
+  </section>
+
+  <section id="repo">
+    <h2>Repository layout</h2>
+    <div class="tablewrap"><table>
+      <tr><th>Folder</th><th>Contents</th></tr>
+      <tr><td><a href="https://github.com/kaousheik-26/cmsc673-sphere-encoder/tree/main/01_intrinsic"><code>01_intrinsic/</code></a></td><td>depth, normals and segmentation probes; latent bias; class round-trip probe</td></tr>
+      <tr><td><a href="https://github.com/kaousheik-26/cmsc673-sphere-encoder/tree/main/02_noise_removal"><code>02_noise_removal/</code></a></td><td><code>sphere_ir</code> library, restoration experiments, baselines, Gaussian-splatting fix, tests</td></tr>
+      <tr><td><a href="https://github.com/kaousheik-26/cmsc673-sphere-encoder/tree/main/03_3d_visualization"><code>03_3d_visualization/</code></a></td><td><code>se3d</code> package: image → 3D, two-view scenes, text → 3D</td></tr>
+      <tr><td><a href="https://github.com/kaousheik-26/cmsc673-sphere-encoder/tree/main/04_audio_visual_generation"><code>04_audio_visual_generation/</code></a></td><td><code>audio_text</code>: text → audio, images that sound</td></tr>
+      <tr><td><code>sphere/</code>, <code>train.py</code>, <code>sample.py</code>, …</td><td>shared Sphere Encoder 2 code</td></tr>
+    </table></div>
+  </section>
+</main>
+<footer><div class="in">CMSC673 capstone project · built from the <code>main</code> branch with <code>website/build.sh</code>.</div></footer>
+</body>
+</html>

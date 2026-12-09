@@ -30,3 +30,6 @@ wandb/
 *.log
 *.out
 core
+
+# website build output (website/build.sh)
+_site/

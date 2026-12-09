@@ -1,0 +1,431 @@
+<title>SE2 Sound Generation Runs</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wght@500;700;800&family=Source+Sans+3:wght@400;600&family=JetBrains+Mono:wght@400;600&display=swap">
+<style>
+/* Layout: one reading column for the findings, then a wide listening grid (real | three models) per class; magma spectrogram colours as the accent world */
+:root {
+  --bg: #f7f6f9; --surface: #ffffff; --fg: #1d1724; --muted: #645b70; --line: #e2dde8;
+  --accent: #b5367a; --accent-2: #d0701f; --hl: #fbeef4; --ref: #8a8296;
+  --c-ft: #6a3fa0; --c-e1: #9b94a6; --c-e100: #b5367a;
+  --display: "Archivo", "Helvetica Neue", Arial, sans-serif;
+  --body: "Source Sans 3", "Segoe UI", system-ui, sans-serif;
+  --mono: "JetBrains Mono", ui-monospace, Menlo, monospace;
+}
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) {
+  --bg: #14111a; --surface: #1d1925; --fg: #efeaf4; --muted: #a79db3; --line: #332d3d;
+  --accent: #f07ab4; --accent-2: #f4a261; --hl: #2c1d2a; --ref: #8d84a0;
+  --c-ft: #b48ef0; --c-e1: #6f6880; --c-e100: #f07ab4; color-scheme: dark; } }
+:root[data-theme="dark"] {
+  --bg: #14111a; --surface: #1d1925; --fg: #efeaf4; --muted: #a79db3; --line: #332d3d;
+  --accent: #f07ab4; --accent-2: #f4a261; --hl: #2c1d2a; --ref: #8d84a0;
+  --c-ft: #b48ef0; --c-e1: #6f6880; --c-e100: #f07ab4; color-scheme: dark; }
+body { background: var(--bg); color: var(--fg); font: 400 1.0625rem/1.6 var(--body);
+  padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); padding-block: 2.5rem 4rem; }
+.wrap { max-width: 1180px; margin: 0 auto; display: grid; gap: 3rem; }
+.col { max-width: 780px; }
+h1, h2, h3 { font-family: var(--display); text-wrap: balance; line-height: 1.15; margin: 0; }
+h1 { font-size: clamp(2rem, 5vw, 3rem); font-weight: 800; letter-spacing: -0.02em; }
+h2 { font-size: 1.6rem; font-weight: 700; margin-bottom: .75rem; }
+h3 { font-size: 1.15rem; font-weight: 700; }
+p { margin: .5rem 0; }
+.eyebrow { font: 600 .78rem/1 var(--mono); letter-spacing: .08em; text-transform: uppercase; color: var(--accent); margin-bottom: .9rem; }
+.lede { font-size: 1.2rem; color: var(--muted); max-width: 64ch; }
+.band { height: 10px; border-radius: 5px; background: linear-gradient(90deg, #000004, #3b0f70, #8c2981, #de4968, #fe9f6d, #fcfdbf); margin-top: 1.5rem; max-width: 780px; }
+.note { color: var(--muted); font-size: .93rem; }
+ul.find { padding-left: 1.2rem; display: grid; gap: .45rem; margin: .5rem 0; }
+.tbl { overflow-x: auto; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); }
+table { border-collapse: collapse; width: 100%; font-variant-numeric: tabular-nums; font-size: .95rem; }
+th, td { text-align: left; padding: .55rem .8rem; border-bottom: 1px solid var(--line); white-space: nowrap; vertical-align: top; }
+th { font: 600 .72rem/1.25 var(--mono); text-transform: uppercase; letter-spacing: .06em; color: var(--muted); }
+tr:last-child td { border-bottom: 0; }
+td.wrap-cell { white-space: normal; min-width: 14rem; }
+td b { font-weight: 600; }
+.good { color: var(--accent); font-weight: 600; }
+.sw { display: inline-block; width: .7rem; height: .7rem; border-radius: 2px; margin-right: .4rem; vertical-align: -.05rem; }
+.chart { background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 1rem; }
+.chart svg { width: 100%; height: auto; display: block; }
+.legend { display: flex; flex-wrap: wrap; gap: .4rem 1.2rem; font-size: .88rem; color: var(--muted); margin-top: .5rem; }
+.bar { display: flex; align-items: center; gap: .5rem; min-width: 9rem; }
+.bar i { display: block; height: .6rem; border-radius: 3px; }
+.bar span { font: 600 .8rem var(--mono); width: 2.8rem; text-align: right; }
+.toggle { display: inline-flex; border: 1px solid var(--line); border-radius: 99px; overflow: hidden; background: var(--surface); }
+.toggle button { font: 600 .85rem var(--body); color: var(--muted); background: transparent; border: 0; padding: .5rem 1rem; cursor: pointer; }
+.toggle button[aria-pressed="true"] { background: var(--accent); color: var(--bg); }
+.toggle button:focus-visible, audio:focus-visible { outline: 2px solid var(--accent-2); outline-offset: 2px; }
+.controls { display: flex; flex-wrap: wrap; gap: 1rem; align-items: center; justify-content: space-between; margin-bottom: 1rem; }
+.grid { display: grid; gap: 1.1rem; }
+.cls { background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 1rem 1.1rem; display: grid; gap: .8rem; min-width: 0; }
+.cls header { display: flex; flex-wrap: wrap; gap: .4rem 1rem; align-items: baseline; justify-content: space-between; }
+.prompt { font-weight: 600; }
+.prompt::before { content: "\201C"; } .prompt::after { content: "\201D"; }
+.meta { font: 400 .8rem var(--mono); color: var(--muted); }
+.cells { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: .9rem; }
+.cells.three { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.cells.five { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+details > summary { cursor: pointer; font-weight: 600; color: var(--accent); margin: 1rem 0; }
+details > summary:focus-visible { outline: 2px solid var(--accent-2); outline-offset: 2px; }
+.cell { min-width: 0; display: grid; gap: .35rem; align-content: start; }
+.cell .lab { display: flex; justify-content: space-between; gap: .5rem; font: 600 .72rem/1.2 var(--mono); letter-spacing: .05em; text-transform: uppercase; color: var(--muted); }
+.cell .lab em { font-style: normal; color: var(--accent); }
+.cell img { width: 100%; aspect-ratio: 768 / 120; display: block; border-radius: 4px; background: #000004; }
+.cell.real img { outline: 1px dashed var(--ref); outline-offset: 2px; }
+audio { width: 100%; height: 32px; }
+.loading { color: var(--muted); font-style: italic; }
+.recipes { display: grid; gap: 1.1rem; }
+.rcard { background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 1.1rem 1.2rem; display: grid; gap: .7rem; min-width: 0; }
+.rcard h3 { display: flex; flex-wrap: wrap; gap: .3rem .8rem; align-items: baseline; }
+.rcard h3 small { font: 600 .74rem var(--mono); letter-spacing: .05em; text-transform: uppercase; color: var(--accent); }
+.rcard dl { display: grid; grid-template-columns: 9.5rem minmax(0, 1fr); gap: .45rem 1rem; margin: 0; }
+.rcard dt { font: 600 .74rem/1.5 var(--mono); letter-spacing: .05em; text-transform: uppercase; color: var(--muted); padding-top: .15rem; }
+.rcard dd { margin: 0; min-width: 0; }
+.eq { font: 400 .9rem/1.6 var(--mono); background: var(--hl); border-radius: 6px; padding: .5rem .7rem; overflow-x: auto; white-space: pre; }
+.tag { display: inline-block; font: 600 .72rem var(--mono); border-radius: 99px; padding: .1rem .5rem; margin-right: .3rem; border: 1px solid currentColor; }
+.tag.on { color: var(--accent); } .tag.off { color: var(--muted); }
+.flow { display: flex; flex-wrap: wrap; gap: .35rem; align-items: center; font: 400 .84rem/1.3 var(--mono); }
+.flow span { background: var(--surface); border: 1px solid var(--line); padding: .35rem .6rem; border-radius: 6px; }
+.flow i { color: var(--accent); font-style: normal; }
+@media (max-width: 560px) { .rcard dl { grid-template-columns: 1fr; } .rcard dt { padding-top: .4rem; } }
+.cells.seven { grid-template-columns: repeat(7, minmax(0, 1fr)); }
+@media (max-width: 1100px) { .cells.seven { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
+@media (max-width: 860px) { .cells.seven { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 480px) { .cells.seven { grid-template-columns: 1fr; } }
+.newband { border-top: 3px solid var(--accent); padding-top: 1.5rem; }
+code, .mono { font-family: var(--mono); font-size: .88em; }
+@media (max-width: 1000px) { .cells.five { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+@media (max-width: 860px) { .cells, .cells.three, .cells.five { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 480px) { .cells, .cells.three, .cells.five { grid-template-columns: 1fr; } }
+</style>
+
+<div class="wrap">
+<section class="col">
+  <p class="eyebrow">Sphere Encoder 2 · AudioSet · 6 runs</p>
+  <h1>Text-to-sound with SE2: four runs compared</h1>
+  <p class="lede">Every run turns a text prompt into a mel spectrogram through SE2 and plays it with the BigVGAN vocoder. Two runs fine-tune SE2 itself; two freeze SE2 and train only a model that writes its latent. Listen to each against a real recording of the same class.</p>
+  <div class="band" role="img" aria-label="Magma colour scale used for the spectrograms: dark is quiet, bright is loud"></div>
+</section>
+
+<section>
+  <h2>The runs</h2>
+  <div class="tbl"><table>
+    <thead><tr><th>Run</th><th>What is trained</th><th>Data</th><th>Training</th><th>Held-out recon error</th><th>CLAP: training captions</th><th>CLAP: unseen captions</th></tr></thead>
+    <tbody>
+      <tr><td><b>Fine-tuned SE2, 5 classes</b><br><span class="meta">text5c_6k</span></td><td class="wrap-cell">SE2 encoder + decoder + text MLP (CLAP text replaces the class label)</td><td>100 clips<br><span class="meta">5 × 20</span></td><td>6,000 steps<br><span class="meta">68 min</span></td><td>7.61 → <b>5.08 dB</b></td><td><b>100%</b> <span class="meta">5-way, chance 20%</span></td><td>88% <span class="meta">(100% with CFG)</span></td></tr>
+      <tr><td><b>Fine-tuned SE2, 25 classes</b><br><span class="meta">text25c_20k</span></td><td class="wrap-cell">same as above</td><td>2,220 clips<br><span class="meta">25 × 59–100</span></td><td>16,000 steps<br><span class="meta">about 3 h</span></td><td>8.23 → <b>3.09 dB</b></td><td>44–46%</td><td>34–41%</td></tr>
+      <tr><td><b>Frozen SE2 + latent DiT, 1 epoch</b><br><span class="meta">latent1k</span></td><td class="wrap-cell">only a 174M flow-matching DiT that writes the SE2 latent; SE2 frozen</td><td>15,173 clips<br><span class="meta">25 × 79–1,000</span></td><td>60 steps<br><span class="meta">3 min</span></td><td>3.11 dB <span class="meta">(frozen SE2)</span></td><td>4%</td><td>4%</td></tr>
+      <tr><td><b>Frozen SE2 + latent DiT, 100 epochs</b><br><span class="meta">latent1k_e100</span></td><td class="wrap-cell">same as above</td><td>15,173 clips</td><td>5,927 steps<br><span class="meta">53 min</span></td><td>3.11 dB <span class="meta">(frozen SE2)</span></td><td class="good">65%</td><td class="good">61%</td></tr>
+    </tbody>
+  </table></div>
+  <p class="note col">CLAP = share of generated clips that CLAP assigns to the prompted class. The three 25-class runs are scored 25-way on the same 250 held-out test clips (chance 4%); real recordings of those clips reach 69%, the practical ceiling. Best sampler setting shown; the latent DiT reaches 58% / 53% at the CFG 3 used for the samples below. Recon error = mean |dB| between a held-out clip&rsquo;s mel and SE2&rsquo;s encode → decode of it; the released SE2 starts at 7.6–8.2 dB.</p>
+</section>
+
+<section id="training">
+  <h2>How each model is trained</h2>
+  <p class="note col">Every model works on the same representation. A 10 s clip becomes an 80-band log-mel spectrogram; a random 8.9 s window (768 frames) is laid out as three stacked strips in one 256&times;256 grey image with values in [0, 1]. SE2&rsquo;s encoder E maps the image to 256 tokens &times; 384 channels, and f() puts that on a sphere (global RMS normalisation). The decoder D turns a latent back into an image; BigVGAN turns the mel back into audio. BigVGAN and the CLAP text encoder are never trained.</p>
+  <div class="flow" role="img" aria-label="Pipeline: audio to mel to image to SE2 encoder to sphere latent to decoder to mel to BigVGAN to audio">
+    <span>audio</span><i>&rarr;</i><span>log-mel 80 &times; 768</span><i>&rarr;</i><span>image 256&times;256</span><i>&rarr;</i><span>E</span><i>&rarr;</i><span>z = f(E(x)): 256 &times; 384 on a sphere</span><i>&rarr;</i><span>D</span><i>&rarr;</i><span>image</span><i>&rarr;</i><span>mel</span><i>&rarr;</i><span>BigVGAN</span><i>&rarr;</i><span>audio</span>
+  </div>
+  <div class="recipes">
+    <article class="rcard">
+      <h3>A. Text-conditioned SE2 fine-tuning <small>runs: 5-class, 25-class, 14-class SE2 (exp. 2, first step)</small></h3>
+      <dl>
+        <dt>Input</dt><dd>A mel image x and the CLAP embedding of a caption for its class (a template such as &ldquo;a dog barking&rdquo;). 10% of captions are replaced by a learned &ldquo;no caption&rdquo; vector, so guidance can be used later. Random &plusmn;3 dB gain.</dd>
+        <dt>Forward pass</dt><dd>z = f(E(x)); pick an angle &alpha; uniformly in 0&ndash;90&deg; and a random direction e on the sphere; noisy latent z<sub>&alpha;</sub> = cos&alpha;&middot;z + sin&alpha;&middot;e; x&#770; = D(z<sub>&alpha;</sub>, &alpha;, c). The caption enters the decoder as c = base + MLP(CLAP text), in place of SE2&rsquo;s ImageNet class embedding.</dd>
+        <dt>Output</dt><dd>The decoded image x&#770; (a mel spectrogram). At small &alpha; it should rebuild x; at large &alpha; it has to invent a plausible mel for the caption.</dd>
+        <dt>Loss</dt><dd>SE2&rsquo;s released loss without its score and FD terms. w<sub>lo</sub>(&alpha;) is about 1 below 70&deg; and fades to 0 over a 5&deg; band; w<sub>hi</sub> = 1 &minus; w<sub>lo</sub>.
+          <div class="eq">L = w_lo(α) · [ |x̂ − x|₁  +  perceptual(x̂, x) ]
+  + 0.1 · w_hi(α) · ( 1 − cos( f(E(x̂)), z ) )
+
+perceptual = LPIPS-VGG and a ConvNeXt-S cosine feature distance, weighted 1 : 0.1</div>
+          The first term is image reconstruction (low angles); the second, latent consistency, asks that re-encoding the decoded image lands back on the clean latent z (high angles).</dd>
+        <dt>Trained</dt><dd><span class="tag on">decoder 458M, lr 5e-5</span><span class="tag on">encoder 28.7M, lr 5e-6</span><span class="tag on">text MLP 1.6M, lr 5e-4</span><span class="tag off">CLAP, BigVGAN frozen</span><br>AdamW (0.9, 0.95), no weight decay, gradient clip 1, batch 64 on 4 GPUs, bf16, EMA 0.999. Starts from the released SE2 (large, ImageNet 256 px) EMA weights.</dd>
+        <dt>Generation</dt><dd>SE2&rsquo;s own sampler: decode noise at 85&deg;, re-encode, re-noise, decode again (2&ndash;4 steps), optionally with angle CFG.</dd>
+      </dl>
+    </article>
+    <article class="rcard">
+      <h3>B. Latent DiT on a frozen SE2 <small>runs: latent 1 / 100 epochs, 14-class exp. 1 and exp. 2</small></h3>
+      <dl>
+        <dt>Input</dt><dd>The clean SE2 latent of a mel image, x<sub>0</sub> = normalise(f(E(x))) with E frozen (per-channel mean / std from the data), plus the CLAP embedding of a caption: a class template, or for AudioCaps clips the clip&rsquo;s human caption half the time. 10% of captions replaced by a learned null vector.</dd>
+        <dt>Forward pass</dt><dd>Pick t from a logit-normal distribution shifted toward noise (shift 3); &epsilon; = Gaussian noise; x<sub>t</sub> = (1 &minus; t)&middot;x<sub>0</sub> + t&middot;&epsilon;. The DiT sees x<sub>t</sub>, t and the caption and predicts a velocity v&#770;.</dd>
+        <dt>Output</dt><dd>v&#770;, the direction from data toward noise at x<sub>t</sub> (256 &times; 384).</dd>
+        <dt>Loss</dt><dd>Flow matching (rectified flow), mean squared error:
+          <div class="eq">L = ‖ v̂(x_t, t, caption) − (ε − x₀) ‖²</div></dd>
+        <dt>Trained</dt><dd><span class="tag on">DiT 174M (16 blocks, width 768, adaLN-Zero, QK-norm), lr 1e-4</span><span class="tag off">SE2 encoder + decoder frozen</span><span class="tag off">CLAP, BigVGAN frozen</span><br>AdamW (0.9, 0.99), no weight decay, gradient clip 1, batch 256 on 4 GPUs, bf16, EMA 0.9999, warm-up over the first 10% of steps. Frozen SE2 = the 25-class fine-tuned SE2 (recipe A); in the 14-class experiment 2 it is the SE2 fine-tuned on those 14 classes instead.</dd>
+        <dt>Generation</dt><dd>Start from noise, 50 Euler steps from t = 1 to 0 with classifier-free guidance v = v<sub>null</sub> + w&middot;(v<sub>caption</sub> &minus; v<sub>null</sub>), w = 3&ndash;5; un-normalise, f(), frozen decoder at angle 0, BigVGAN.</dd>
+      </dl>
+    </article>
+    <article class="rcard">
+      <h3>C. Latent fit <small>analysis only: base SE2 and fine-tuned SE2 sections</small></h3>
+      <dl>
+        <dt>Input</dt><dd>One target mel image x (a held-out clip). The only free variable is a latent u (256 &times; 384), initialised to the encoder&rsquo;s guess E(x).</dd>
+        <dt>Forward pass</dt><dd>z = f(u); x&#770; = D(z) at angle 0 with no caption.</dd>
+        <dt>Output</dt><dd>x&#770;, compared with the same x. The result is the best mel this decoder can draw for that clip.</dd>
+        <dt>Loss</dt><dd>The handover&rsquo;s P2 recipe:
+          <div class="eq">L = LPIPS-VGG(x̂, x) + |x̂ − x|₁      (gradient only into u)</div></dd>
+        <dt>Trained</dt><dd><span class="tag on">latent u only: Adam, lr 1e-2, 1,000 steps</span><span class="tag off">every network weight frozen</span><br>Because it needs the target clip, this is not a way to generate or compress sound. It separates what the decoder can draw from what the encoder finds.</dd>
+      </dl>
+    </article>
+  </div>
+  <div class="tbl col" style="margin-top:1.1rem"><table>
+    <thead><tr><th>Run</th><th>Recipe</th><th>Encoder</th><th>Decoder</th><th>Latent model</th></tr></thead>
+    <tbody>
+      <tr><td>Fine-tuned SE2, 5 / 25 classes</td><td>A</td><td>trained</td><td>trained</td><td>none (SE2 sampler)</td></tr>
+      <tr><td>Latent DiT, 1 / 100 epochs</td><td>B</td><td>frozen (25-class A)</td><td>frozen (25-class A)</td><td>trained</td></tr>
+      <tr><td>14 classes, exp. 1</td><td>B</td><td>frozen (25-class A)</td><td>frozen (25-class A)</td><td>trained</td></tr>
+      <tr><td>14 classes, exp. 2</td><td>A, then B</td><td>trained on the 14 classes</td><td>trained on the 14 classes</td><td>trained on its latents</td></tr>
+      <tr><td>Latent fit</td><td>C</td><td>gives the starting point</td><td>frozen</td><td>none; only the latent moves</td></tr>
+    </tbody></table></div>
+</section>
+
+<section class="col">
+  <h2>What we found</h2>
+  <ul class="find">
+    <li><b>The released SE2 decoder can already draw a mel; its encoder is what falls short.</b> Encode &rarr; decode loses 8.0 dB, but adjusting only the latent (13.6&deg; away from the encoder&rsquo;s guess) brings it to 2.9 dB, close to the fine-tuned SE2&rsquo;s 3.1 dB without changing any weights. The same fit takes the fine-tuned SE2 from 3.1 to 2.3 dB.</li>
+    <li><b>Freezing SE2 and training in its latent space works best.</b> After 100 epochs the latent DiT follows the prompt 65% of the time out of 25 classes, against 46% for fine-tuning SE2 directly and 69% for real recordings. It had 7× more data, which fine-tuning a 487M model on would cost far more.</li>
+    <li><b>It generalises to new wording.</b> Unseen captions (&ldquo;a tornado warning siren&rdquo;, &ldquo;a lady talking calmly&rdquo;) trail the training captions by about 4 points.</li>
+    <li><b>One epoch is not enough.</b> At 60 steps every prompt produces the same blurred sound, which CLAP mostly calls &ldquo;choir&rdquo;.</li>
+    <li><b>No copying.</b> Latent-DiT samples are 6.1–7.8 dB from their nearest training crop; real held-out clips are 6.7 dB away; a copy would be 0 dB.</li>
+    <li><b>The two approaches win on different classes.</b> The latent DiT is far ahead where it has many clips (rain, waves, child speech, church bell, water tap, bird song: 100%). Fine-tuned SE2 stays ahead on choir, truck, engine knocking and rapping, which have only 93–221 latent-run clips. Train and subway fail for both; why is not yet checked.</li>
+  </ul>
+</section>
+
+<section id="events" class="newband">
+  <p class="eyebrow">Newest · 14 event classes</p>
+  <h2>Sounds that come and go: frozen SE2 vs SE2 trained on the events</h2>
+  <p class="note col">Fourteen classes whose sound starts and stops instead of running throughout the clip: birds chirping, dog bark, sheep/goat bleat, cat meow, duck quack, pigeon coo, pig oink, frog croak, horse neigh, rooster crow, cow moo, church bell, gunshot and cough. AudioSet-strong clips count only when the class covers 0.5&ndash;8 s of the 10 s; AudioCaps clips that stay near full loudness throughout are dropped. <span id="ev-ntrain">9,526</span> training clips; 10 hand-timed test clips per class. <b>Experiment 1</b> keeps the SE2 encoder and decoder frozen (the 25-class fine-tuned SE2) and trains only the latent DiT. <b>Experiment 2</b> first fine-tunes the SE2 encoder and decoder on these 14 classes (recipe A, 12,000 steps from the released SE2), then trains the latent DiT on its latents. Both DiTs: 150 epochs, 5,582 steps.</p>
+  <div class="tbl"><table id="ev-summary"><thead><tr><th>Model</th><th>SE2 recon error</th><th>CLAP: training captions</th><th>CLAP: unseen captions</th><th>Variety</th><th>Distance to train</th></tr></thead>
+    <tbody><tr><td colspan="6" class="loading">Loading…</td></tr></tbody></table></div>
+  <p class="note col">CLAP accuracy is 14-way (chance 7%) at 50 Euler steps; CFG 3 / CFG 5 shown. Variety = mean |dB| between samples of the same prompt; distance to train = mean |dB| to the nearest training crop (real held-out clips: <span id="ev-nnreal"></span>).</p>
+  <ul class="find col">
+    <li><b>Both experiments reach about 69% of 14-way</b> at CFG 5, against 76% for real recordings. Training SE2 on the event classes does not add accuracy: its reconstruction ends at the same level as the frozen 25-class SE2 (about 3.1 dB), so the latent DiT sees an equally good latent space.</li>
+    <li><b>The latent DiT does the text-following.</b> The experiment-2 SE2 used on its own (its built-in sampler, 4 steps, 4&deg; angle CFG) reaches only 31% / 22%; putting the latent DiT on top of the same SE2 raises that to 70% / 52%.</li>
+    <li><b>Unseen captions</b> (&ldquo;a puppy yapping at the door&rdquo;, &ldquo;a kitten crying for food&rdquo;) reach 52&ndash;55%, a larger gap to the training captions than in the 25-class runs.</li>
+    <li><b>Seven classes reach 100% in both experiments</b> at CFG 5 (birds, cat, church bell, dog, gunshot, pig, pigeon); frog croak does too in experiment 2. Rooster crow, cow moo and cough fail in both; they have 59&ndash;184 training clips.</li>
+    <li><b>Samples are more varied than for the continuous classes</b> (about 16 dB between seeds against 12&ndash;13 dB), and 7&ndash;8.5 dB from the nearest training crop: closer than real held-out clips (9.5 dB), far from a copy (0 dB).</li>
+    <li><b>Latent fit:</b> the released SE2 goes from 9.5 dB to 2.9 dB on these clips by moving only the latent; both fine-tuned SE2s go from about 3.1&ndash;3.2 dB to 2.3 dB.</li>
+  </ul>
+  <div class="chart"><div id="ev-curve" role="img" aria-label="CLAP accuracy during training for both 14-class experiments"></div>
+    <div class="legend"><span><i class="sw" style="background:var(--c-e100)"></i>Exp. 1 (frozen SE2)</span><span><i class="sw" style="background:var(--c-ft)"></i>Exp. 2 (SE2 trained on the events)</span><span><i class="sw" style="background:var(--ref)"></i>Real recordings 76% / chance 7%</span></div></div>
+  <p class="note col">Training captions, measured every 1,000 steps on 4 samples per class (CFG 3).</p>
+  <div class="tbl"><table id="ev-perclass"><thead><tr><th>Class</th><th>Train clips</th><th>Exp. 1, training caption</th><th>Exp. 1, unseen caption</th><th>Exp. 2, training caption</th><th>Exp. 2, unseen caption</th></tr></thead>
+    <tbody><tr><td colspan="6" class="loading">Loading…</td></tr></tbody></table></div>
+  <p class="note col">8 samples per class, 50 Euler steps, CFG 3 (the setting of the samples below).</p>
+  <div class="controls" style="margin-top:1.5rem">
+    <h3>Listen: real recording, experiment 1, experiment 2</h3>
+    <div class="toggle" role="group" aria-label="Caption used for the 14-class samples">
+      <button type="button" id="ev-train" aria-pressed="true">Training caption</button>
+      <button type="button" id="ev-unseen" aria-pressed="false">Unseen caption</button>
+    </div>
+  </div>
+  <div class="grid" id="ev-grid"><p class="loading">Loading…</p></div>
+  <h3 style="margin-top:2rem">Latent fit on the event clips</h3>
+  <div class="tbl col" style="margin-top:.6rem"><table id="ev-fit"><thead><tr><th>SE2</th><th>Encode &rarr; decode</th><th>+ latent fit</th><th>Latent moved</th></tr></thead>
+    <tbody><tr><td colspan="4" class="loading">Loading…</td></tr></tbody></table></div>
+  <p class="note col">2 held-out clips per class (28 clips), 1,000 fit steps; one clip per class shown below. Recipe C under &ldquo;How each model is trained&rdquo;.</p>
+  <div class="grid" id="ev-fit-grid"><p class="loading">Loading…</p></div>
+</section>
+
+<section id="latent-fit">
+  <h2>Base SE2 on a mel: encode &rarr; decode, then adjust only the latent</h2>
+  <p class="note col">Before any training: the released SE2 encodes a mel image and decodes it at angle 0 with the null class. Then, following the handover&rsquo;s P2 recipe, only the latent is optimised so the frozen decoder matches the mel (z = spherify(u), LPIPS-vgg + L1, Adam lr 1e-2, <span id="fit-steps">1,000</span> steps from the encoder&rsquo;s latent; no weights change). The same is shown for the audio-fine-tuned SE2. The fit needs the target, so it measures what the decoder can draw, not a way to generate.</p>
+  <div class="tbl col"><table id="fit-summary"><thead><tr><th>Model</th><th>Encode &rarr; decode</th><th>+ latent fit</th><th>Latent moved</th></tr></thead>
+    <tbody><tr><td colspan="4" class="loading">Loading…</td></tr></tbody></table></div>
+  <div class="chart col"><div id="fit-curve" role="img" aria-label="Mel error during the latent fit for the released and the fine-tuned SE2"></div>
+    <div class="legend"><span><i class="sw" style="background:var(--accent-2)"></i>Released SE2</span><span><i class="sw" style="background:var(--c-ft)"></i>Fine-tuned SE2</span></div></div>
+  <p class="note col">Mel error = mean |dB| against the true mel, averaged over 25 held-out clips (one per class). The true mel played through the vocoder is the reference; the vocoder alone adds about 2 dB when you listen.</p>
+  <div class="grid" id="fit-grid"><p class="loading">Loading…</p></div>
+  <details id="fit-more"><summary>Show the other classes</summary><div class="grid" id="fit-grid-more"></div></details>
+</section>
+
+<section>
+  <h2>Learning curve of the latent DiT</h2>
+  <div class="chart"><div id="curve" role="img" aria-label="CLAP accuracy of the latent DiT rising from 13% at step 1,000 to 60% at step 5,927 for training captions and from 12% to 53% for unseen captions, passing the fine-tuned SE2's 46% at about step 3,000; the real-recording ceiling is 69%"></div>
+    <div class="legend">
+      <span><i class="sw" style="background:var(--c-e100)"></i>Latent DiT, training captions</span>
+      <span><i class="sw" style="background:var(--accent-2)"></i>Latent DiT, unseen captions</span>
+      <span><i class="sw" style="background:var(--c-ft)"></i>Fine-tuned SE2 (25 classes), best</span>
+      <span><i class="sw" style="background:var(--ref)"></i>Real recordings / chance</span>
+    </div>
+  </div>
+  <p class="note col">Measured during training every 1,000 steps on 4 samples per class (50 Euler steps, CFG 3), so a few points noisier than the final evaluation with 8 samples.</p>
+</section>
+
+<section>
+  <h2>Class by class</h2>
+  <div class="tbl"><table id="perclass">
+    <thead><tr><th>Class</th><th>Train clips<br>fine-tune / latent</th><th>Fine-tuned SE2 (25)</th><th>Latent DiT, 1 epoch</th><th>Latent DiT, 100 epochs</th></tr></thead>
+    <tbody><tr><td colspan="5" class="loading">Loading classes…</td></tr></tbody>
+  </table></div>
+  <p class="note col">CLAP accuracy for the training caption, 8 samples per class, at the settings used for the samples below. Sorted by the 100-epoch latent DiT.</p>
+</section>
+
+<section>
+  <div class="controls">
+    <h2 style="margin:0">Listen and compare</h2>
+    <div class="toggle" role="group" aria-label="Caption used for the generated samples">
+      <button type="button" id="cap-train" aria-pressed="true">Training caption</button>
+      <button type="button" id="cap-unseen" aria-pressed="false">Unseen caption</button>
+    </div>
+  </div>
+  <p class="note col">Each row: a real held-out recording of the class (dashed outline, for reference), then one sample from each model for the same prompt, all from seed 1. Spectrograms are 8.9 s, low frequencies at the bottom, all computed the same way from the audio you hear. Settings: fine-tuned SE2 4 SE2 steps with a 4° angle CFG; latent DiT 50 Euler steps with CFG 3.</p>
+  <div class="grid" id="grid"><p class="loading">Loading spectrograms and audio…</p></div>
+</section>
+
+<section>
+  <h2>First run: 5 classes</h2>
+  <p class="note col">The fine-tuned SE2 trained on 100 clips (5 classes × 20). 2 SE2 steps, no CFG. This run used an older selection rule that let some speech-heavy clips into &ldquo;rain&rdquo;; the 25-class runs fixed that.</p>
+  <div class="grid" id="grid5"><p class="loading">Loading…</p></div>
+</section>
+
+<section class="col">
+  <h2>Setup</h2>
+  <ul class="find">
+    <li><b>Audio to image:</b> AudioSet 16 kHz clip → mono 22.05 kHz → BigVGAN log-mel, 80 bands, hop 256 → 768 frames (8.9 s) in 3 stacked strips of one 256×256 image, fixed loudness scale (log 1e-5 to 1.5). Back to audio with BigVGAN v2 22 kHz.</li>
+    <li><b>Fine-tuned SE2:</b> released large-fd-lite-256 SE2; CLAP text embedding → MLP → the decoder&rsquo;s conditioning vector; encoder (lr × 0.1) and decoder trained with the released reconstruction losses.</li>
+    <li><b>Latent DiT:</b> SE2 frozen (the 25-class fine-tuned weights, since the released decoder alone loses 8.2 dB on mels). A 174M DiT (16 blocks, width 768, adaLN-Zero) learns the spherified latent (256 tokens × 384) by flow matching, conditioned on CLAP text; 10% caption dropout for CFG.</li>
+    <li><b>Data:</b> label-checked AudioSet-strong clips, plus for the latent runs AudioCaps clips whose captions name exactly one class and that CLAP ranks in its top 10 for that class. AudioCaps clips train with their human captions half the time. All 25-class runs share the same 250 test clips.</li>
+    <li><b>Caveat:</b> clips were picked partly with CLAP, so CLAP accuracies read high in absolute terms; compare runs with each other and with the 69% real-recording ceiling.</li>
+  </ul>
+  <p class="note">Code: <span class="mono">audio_text/</span> on branch <span class="mono">dev_kajayaku</span>. Runs: <span class="mono">se2_audio_text/runs/</span>.</p>
+</section>
+</div>
+
+<script>
+(function () {
+  const CURVE = [[1000, .13, .12], [2000, .27, .25], [3000, .46, .35], [4000, .55, .44], [5000, .59, .49], [5927, .60, .53]];
+  const pct = x => Math.round(100 * x) + "%";
+
+  // ---- learning curve (inline SVG, one scale for marks and labels) ----
+  (function chart() {
+    const W = 760, H = 300, L = 46, R = 150, T = 14, B = 36;
+    const x = s => L + (s / 6000) * (W - L - R), y = v => T + (1 - v / 0.8) * (H - T - B);
+    let s = `<svg viewBox="0 0 ${W} ${H}" xmlns="http://www.w3.org/2000/svg" font-family="JetBrains Mono, monospace" font-size="11">`;
+    for (const v of [0, .2, .4, .6, .8]) s += `<line x1="${L}" x2="${W - R}" y1="${y(v)}" y2="${y(v)}" stroke="var(--line)"/><text x="${L - 8}" y="${y(v) + 4}" text-anchor="end" fill="var(--muted)">${pct(v)}</text>`;
+    for (const st of [0, 1000, 2000, 3000, 4000, 5000, 6000]) s += `<text x="${x(st)}" y="${H - B + 18}" text-anchor="middle" fill="var(--muted)">${st ? st / 1000 + "k" : "0"}</text>`;
+    s += `<text x="${(L + W - R) / 2}" y="${H - 4}" text-anchor="middle" fill="var(--muted)">training step</text>`;
+    const ref = (v, col, label, dash) => `<line x1="${L}" x2="${W - R}" y1="${y(v)}" y2="${y(v)}" stroke="${col}" stroke-width="1.5" stroke-dasharray="${dash}"/><text x="${W - R + 8}" y="${y(v) + 4}" fill="${col}">${label}</text>`;
+    s += ref(.69, "var(--ref)", "real recordings 69%", "5 4") + ref(.46, "var(--c-ft)", "fine-tuned SE2 46%", "2 3") + ref(.04, "var(--ref)", "chance 4%", "2 3");
+    for (const [k, col] of [[1, "var(--c-e100)"], [2, "var(--accent-2)"]]) {
+      s += `<polyline fill="none" stroke="${col}" stroke-width="2.5" points="${CURVE.map(p => x(p[0]) + "," + y(p[k])).join(" ")}"/>`;
+      for (const p of CURVE) s += `<circle cx="${x(p[0])}" cy="${y(p[k])}" r="3.5" fill="${col}"/>`;
+    }
+    const last = CURVE[CURVE.length - 1];
+    s += `<text x="${x(last[0]) + 8}" y="${y(last[1]) - 2}" fill="var(--c-e100)" font-weight="600">${pct(last[1])}</text>`;
+    s += `<text x="${x(last[0]) + 8}" y="${y(last[2]) + 12}" fill="var(--accent-2)" font-weight="600">${pct(last[2])}</text>`;
+    document.getElementById("curve").innerHTML = s + "</svg>";
+  })();
+
+  // ---- data-driven sections ----
+  const bar = (v, col) => `<div class="bar"><i style="width:${Math.max(2, v * 100)}%;max-width:6rem;background:${col}"></i><span>${pct(v)}</span></div>`;
+  const cell = (it, label, acc, real, dbv) => `<div class="cell${real ? " real" : ""}"><div class="lab"><span>${label}</span>${acc != null ? `<em>${pct(acc)}</em>` : ""}${dbv != null ? `<em>${dbv.toFixed(1)} dB</em>` : ""}</div>
+    <img src="${it.mel}" alt="Mel spectrogram: ${label}" loading="lazy"><audio controls preload="none" src="${it.audio}"></audio></div>`;
+  let DATA = null, kind = "train";
+
+  function renderGrid() {
+    const g = document.getElementById("grid");
+    g.innerHTML = DATA.rows.map(r => `<article class="cls"><header><h3>${r.name}</h3>
+      <span class="prompt">${r.prompt[kind]}</span><span class="meta">${r.n1k.toLocaleString()} latent-run clips · ${r.n25} fine-tune clips</span></header>
+      <div class="cells">${cell(r.real, "Real recording", null, true)}${cell(r.gen[kind].ft25, "Fine-tuned SE2", kind === "train" ? r.acc.ft25 : null)}${cell(r.gen[kind].e1, "Latent DiT · 1 ep", kind === "train" ? r.acc.e1 : null)}${cell(r.gen[kind].e100, "Latent DiT · 100 ep", kind === "train" ? r.acc.e100 : r.acc.e100_unseen)}</div></article>`).join("");
+  }
+
+  function setKind(k) {
+    kind = k;
+    document.getElementById("cap-train").setAttribute("aria-pressed", k === "train");
+    document.getElementById("cap-unseen").setAttribute("aria-pressed", k === "unseen");
+    if (DATA) renderGrid();
+  }
+  document.getElementById("cap-train").addEventListener("click", () => setKind("train"));
+  document.getElementById("cap-unseen").addEventListener("click", () => setKind("unseen"));
+
+  function renderEv(e) {
+    const db = x => x.toFixed(2) + " dB";
+    document.getElementById("ev-ntrain").textContent = e.n_train.toLocaleString();
+    document.getElementById("ev-nnreal").textContent = db(e.nn_real);
+    const at = (g, st, cf) => g.find(r => r[0] === st && r[1] === cf);
+    const rows = [["Exp. 1: frozen SE2 + latent DiT", e.recon.ev15_frozen, e.grid.ev15_frozen], ["Exp. 2: trained SE2 + latent DiT", e.recon.ev15_trained, e.grid.ev15_trained]];
+    let h = rows.map(([n, rc, g]) => { const a = at(g, 50, 3), b = at(g, 50, 5);
+      return `<tr><td>${n}</td><td>${db(rc)}</td><td>${pct(a[2])} / <b class="good">${pct(b[2])}</b></td><td>${pct(a[3])} / <b class="good">${pct(b[3])}</b></td><td>${db(b[4])}</td><td>${db(b[5])}</td></tr>`; }).join("");
+    if (e.ae) { const best = e.ae.grid.reduce((p, q) => q[2] > p[2] ? q : p);
+      h += `<tr><td>Exp. 2 SE2 alone (its own sampler)</td><td>${db(e.ae.recon.finetuned.mel_err_db)}</td><td>${pct(best[2])} <span class="meta">${best[0]} steps, ${best[1]}&deg;</span></td><td>${pct(best[3])}</td><td>${db(best[4])}</td><td>${db(best[5])}</td></tr>`; }
+    else h += `<tr><td>Exp. 2 SE2 alone (its own sampler)</td><td colspan="5" class="loading">evaluation still running</td></tr>`;
+    h += `<tr><td>Real recordings</td><td>&ndash;</td><td>${pct(e.ref.real_test_audio)}</td><td>&ndash;</td><td>&ndash;</td><td>${db(e.nn_real)}</td></tr>`;
+    document.querySelector("#ev-summary tbody").innerHTML = h;
+    // curves
+    const W = 760, H = 260, L = 46, R = 150, T = 12, B = 36, maxs = 6000;
+    const x = s => L + s / maxs * (W - L - R), y = v => T + (1 - v / 0.8) * (H - T - B);
+    let s = `<svg viewBox="0 0 ${W} ${H}" xmlns="http://www.w3.org/2000/svg" font-family="JetBrains Mono, monospace" font-size="11">`;
+    for (const v of [0, .2, .4, .6, .8]) s += `<line x1="${L}" x2="${W - R}" y1="${y(v)}" y2="${y(v)}" stroke="var(--line)"/><text x="${L - 8}" y="${y(v) + 4}" text-anchor="end" fill="var(--muted)">${pct(v)}</text>`;
+    for (let st = 0; st <= maxs; st += 1000) s += `<text x="${x(st)}" y="${H - B + 18}" text-anchor="middle" fill="var(--muted)">${st ? st / 1000 + "k" : "0"}</text>`;
+    s += `<text x="${(L + W - R) / 2}" y="${H - 4}" text-anchor="middle" fill="var(--muted)">training step</text>`;
+    for (const [v, lab] of [[e.ref.real_test_audio, "real recordings " + pct(e.ref.real_test_audio)], [1 / 14, "chance 7%"]])
+      s += `<line x1="${L}" x2="${W - R}" y1="${y(v)}" y2="${y(v)}" stroke="var(--ref)" stroke-width="1.5" stroke-dasharray="5 4"/><text x="${W - R + 8}" y="${y(v) + 4}" fill="var(--ref)">${lab}</text>`;
+    for (const [k, col, dy] of [["ev15_frozen", "var(--c-e100)", -4], ["ev15_trained", "var(--c-ft)", 12]]) {
+      const c = e.curve[k];
+      s += `<polyline fill="none" stroke="${col}" stroke-width="2.5" points="${c.map(p => x(p.step) + "," + y(p.train)).join(" ")}"/>`;
+      for (const p of c) s += `<circle cx="${x(p.step)}" cy="${y(p.train)}" r="3.5" fill="${col}"/>`;
+      const l = c[c.length - 1]; s += `<text x="${x(l.step) + 8}" y="${y(l.train) + dy}" fill="${col}" font-weight="600">${pct(l.train)}</text>`;
+    }
+    document.getElementById("ev-curve").innerHTML = s + "</svg>";
+    const sorted = [...e.rows].sort((a, b) => (b.acc.ev15_frozen.train + b.acc.ev15_trained.train) - (a.acc.ev15_frozen.train + a.acc.ev15_trained.train));
+    document.querySelector("#ev-perclass tbody").innerHTML = sorted.map(r => `<tr><td>${r.name}</td><td>${r.n.toLocaleString()}</td>
+      <td>${bar(r.acc.ev15_frozen.train, "var(--c-e100)")}</td><td>${bar(r.acc.ev15_frozen.unseen, "var(--c-e100)")}</td>
+      <td>${bar(r.acc.ev15_trained.train, "var(--c-ft)")}</td><td>${bar(r.acc.ev15_trained.unseen, "var(--c-ft)")}</td></tr>`).join("");
+    let kind = "train";
+    const grid = () => document.getElementById("ev-grid").innerHTML = e.rows.map(r => `<article class="cls"><header><h3>${r.name}</h3>
+      <span class="prompt">${r.prompt[kind]}</span><span class="meta">${r.n.toLocaleString()} training clips</span></header>
+      <div class="cells three">${cell(r.real, "Real recording", null, true)}${cell(r.gen[kind].ev15_frozen, "Exp. 1 · frozen SE2", r.acc.ev15_frozen[kind])}${cell(r.gen[kind].ev15_trained, "Exp. 2 · trained SE2", r.acc.ev15_trained[kind])}</div></article>`).join("");
+    const set = k => { kind = k; document.getElementById("ev-train").setAttribute("aria-pressed", k === "train"); document.getElementById("ev-unseen").setAttribute("aria-pressed", k === "unseen"); grid(); };
+    document.getElementById("ev-train").addEventListener("click", () => set("train"));
+    document.getElementById("ev-unseen").addEventListener("click", () => set("unseen"));
+    grid();
+    const F = e.fit.summary, names = {base: "Released SE2 (base)", frozen: "Exp. 1 SE2 (frozen, 25-class fine-tune)", trained: "Exp. 2 SE2 (trained on the events)"};
+    document.querySelector("#ev-fit tbody").innerHTML = Object.keys(F).map(n => `<tr><td>${names[n]}</td><td>${db(F[n].recon_db_mean)}</td><td class="good">${db(F[n].fit_db_mean)}</td><td>${F[n].angle_deg_mean.toFixed(1)}&deg;</td></tr>`).join("");
+    document.getElementById("ev-fit-grid").innerHTML = e.fit.rows.map(r => `<article class="cls"><header><h3>${r.name}</h3></header><div class="cells seven">${cell(r.true, "True mel", null, true)}
+      ${cell(r.cells.base_recon, "Base", null, false, r.cells.base_recon.db)}${cell(r.cells.base_fit, "Base + fit", null, false, r.cells.base_fit.db)}
+      ${cell(r.cells.frozen_recon, "Exp. 1 SE2", null, false, r.cells.frozen_recon.db)}${cell(r.cells.frozen_fit, "Exp. 1 + fit", null, false, r.cells.frozen_fit.db)}
+      ${cell(r.cells.trained_recon, "Exp. 2 SE2", null, false, r.cells.trained_recon.db)}${cell(r.cells.trained_fit, "Exp. 2 + fit", null, false, r.cells.trained_fit.db)}</div></article>`).join("");
+  }
+
+  function renderFit(f) {
+    const db = x => x.toFixed(2) + " dB";
+    document.getElementById("fit-steps").textContent = f.steps.toLocaleString();
+    const S = f.summary;
+    document.querySelector("#fit-summary tbody").innerHTML = [["Released SE2 (base)", S.base], ["Fine-tuned SE2 (25 classes)", S.finetuned]].map(([n, v]) =>
+      `<tr><td>${n}</td><td>${db(v.recon_db_mean)}</td><td class="good">${db(v.fit_db_mean)}</td><td>${v.angle_deg_mean.toFixed(1)}&deg;</td></tr>`).join("");
+    // fit curve
+    const W = 760, H = 260, L = 46, R = 120, T = 12, B = 36;
+    const all = [...S.base.curve, ...S.finetuned.curve].map(p => p[1]);
+    const ymax = Math.ceil(Math.max(...all) + 0.5), ymin = Math.max(0, Math.floor(Math.min(...all) - 0.5));
+    const x = s => L + s / f.steps * (W - L - R), y = v => T + (ymax - v) / (ymax - ymin) * (H - T - B);
+    let s = `<svg viewBox="0 0 ${W} ${H}" xmlns="http://www.w3.org/2000/svg" font-family="JetBrains Mono, monospace" font-size="11">`;
+    for (let v = ymin; v <= ymax; v++) s += `<line x1="${L}" x2="${W - R}" y1="${y(v)}" y2="${y(v)}" stroke="var(--line)"/><text x="${L - 8}" y="${y(v) + 4}" text-anchor="end" fill="var(--muted)">${v}</text>`;
+    for (let st = 0; st <= f.steps; st += f.steps / 5) s += `<text x="${x(st)}" y="${H - B + 18}" text-anchor="middle" fill="var(--muted)">${st}</text>`;
+    s += `<text x="${(L + W - R) / 2}" y="${H - 4}" text-anchor="middle" fill="var(--muted)">fit step</text><text x="12" y="${T + 4}" fill="var(--muted)">dB</text>`;
+    for (const [c, col] of [[S.base.curve, "var(--accent-2)"], [S.finetuned.curve, "var(--c-ft)"]]) {
+      s += `<polyline fill="none" stroke="${col}" stroke-width="2.5" points="${c.map(p => x(p[0]) + "," + y(p[1])).join(" ")}"/>`;
+      const e = c[c.length - 1], b = c[0];
+      s += `<circle cx="${x(b[0])}" cy="${y(b[1])}" r="3.5" fill="${col}"/><circle cx="${x(e[0])}" cy="${y(e[1])}" r="3.5" fill="${col}"/><text x="${x(e[0]) + 8}" y="${y(e[1]) + 4}" fill="${col}" font-weight="600">${e[1].toFixed(2)} dB</text>`;
+    }
+    document.getElementById("fit-curve").innerHTML = s + "</svg>";
+    const card = r => `<article class="cls"><header><h3>${r.name}</h3><span class="meta">latent moved ${r.angle.base.toFixed(1)}&deg; (base) · ${r.angle.finetuned.toFixed(1)}&deg; (fine-tuned)</span></header>
+      <div class="cells five">${cell(r.true, "True mel", null, true)}${cell(r.cells.base_recon, "Base SE2", null, false, r.cells.base_recon.db)}${cell(r.cells.base_fit, "Base + latent fit", null, false, r.cells.base_fit.db)}${cell(r.cells.finetuned_recon, "Fine-tuned SE2", null, false, r.cells.finetuned_recon.db)}${cell(r.cells.finetuned_fit, "Fine-tuned + fit", null, false, r.cells.finetuned_fit.db)}</div></article>`;
+    const rows = [...f.rows].sort((a, b) => (b.cells.base_recon.db - b.cells.base_fit.db) - (a.cells.base_recon.db - a.cells.base_fit.db));
+    document.getElementById("fit-grid").innerHTML = rows.slice(0, 6).map(card).join("");
+    document.getElementById("fit-grid-more").innerHTML = rows.slice(6).map(card).join("");
+  }
+
+  fetch("data.json").then(r => r.json()).then(d => {
+    DATA = d;
+    const rows = [...d.rows].sort((a, b) => b.acc.e100 - a.acc.e100 || b.acc.ft25 - a.acc.ft25);
+    document.querySelector("#perclass tbody").innerHTML = rows.map(r => `<tr><td>${r.name}</td><td>${r.n25} / ${r.n1k.toLocaleString()}</td>
+      <td>${bar(r.acc.ft25, "var(--c-ft)")}</td><td>${bar(r.acc.e1, "var(--c-e1)")}</td><td>${bar(r.acc.e100, "var(--c-e100)")}</td></tr>`).join("");
+    renderGrid();
+    document.getElementById("grid5").innerHTML = d.ft5.map(r => `<article class="cls"><header><h3>${r.name}</h3><span class="meta">training: &ldquo;${r.prompt.train}&rdquo; · unseen: &ldquo;${r.prompt.unseen}&rdquo;</span></header>
+      <div class="cells three">${cell(r.real, "Real recording", null, true)}${cell(r.gen.train, "Training caption", null)}${cell(r.gen.unseen, "Unseen caption", null)}</div></article>`).join("");
+    if (d.fit) renderFit(d.fit);
+    if (d.ev) renderEv(d.ev);
+  }).catch(() => {
+    document.getElementById("grid").innerHTML = '<p class="loading">The samples could not be loaded. Reload the page to try again.</p>';
+  });
+})();
+</script>

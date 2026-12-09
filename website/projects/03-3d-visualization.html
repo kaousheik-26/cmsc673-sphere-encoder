@@ -1,0 +1,227 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>03 · 3D visualization — Sphere Encoder 2 capstone</title>
+<link rel="stylesheet" href="../assets/site.css">
+</head>
+<body class="p3">
+<header class="topbar"><div class="in">
+  <a class="brand" href="../index.html">Sphere Encoder 2 · CMSC673</a>
+  <a class="nav" href="01-intrinsic.html">01 Intrinsic</a>
+  <a class="nav" href="02-noise-removal.html">02 Noise removal</a>
+  <a class="nav on" href="03-3d-visualization.html">03 3D</a>
+  <a class="nav" href="04-audio-visual.html">04 Audio-visual</a>
+  <a class="nav" href="https://github.com/kaousheik-26/cmsc673-sphere-encoder">GitHub</a>
+</div></header>
+<main>
+  <div class="hero">
+    <div class="kicker">03 · 3D visualization</div>
+    <h1>Can the SE2 image latent be used for 3D: new views and 3D objects?</h1>
+    <p class="lead">Yes, if we train small models that work inside the frozen SE2 latent. A camera adapter turns one photo
+      into new views and a 3D Gaussian splat (18.83 dB PSNR on 100 held-out objects, vs 14.49 dB for copying the photo).
+      A scene model renders new views from 2 posed images and beats the released LVSM on 250 held-out DL3DV scenes
+      (18.45 vs 16.98 dB). A second sphere encoder generates 12 consistent views of an object from a caption, but it is
+      still clearly behind real objects on text match and 3D consistency.</p>
+    <div class="btns">
+      <a class="btn solid" href="https://github.com/kaousheik-26/cmsc673-sphere-encoder/blob/main/03_3d_visualization/se3d/README.md">se3d README</a>
+      <a class="btn" href="https://github.com/kaousheik-26/cmsc673-sphere-encoder/blob/main/03_3d_visualization/se3d/results/README.md">All results</a>
+    </div>
+  </div>
+
+  <section id="overview">
+    <h2>Setup and headline results</h2>
+    <p>Sphere Encoder 2 (SE2) turns a 256 × 256 image into a latent of 16 × 16 = 256 tokens × 384 channels on a sphere,
+      and its decoder turns such a latent back into an image. We keep the SE2 encoder frozen and learn small models that
+      work <em>inside this latent</em>. Every number below is measured on test data the models never saw in training.</p>
+    <div class="tablewrap"><table>
+      <tr><th>Task</th><th>Input → output</th><th>Test set</th><th>Ours</th><th>Reference</th></tr>
+      <tr><td>1 · One image → 3D object</td><td>one photo + any camera → that view, then a 3D Gaussian splat</td><td>100 held-out GSO objects</td><td>PSNR 18.83 dB, LPIPS 0.157 (3DGS: 18.99 / 0.162)</td><td>copy the input photo: 14.49 / 0.233</td></tr>
+      <tr><td>2 · Scene from 2 views</td><td>2 posed images + a new camera → the new view</td><td>250 held-out DL3DV scenes</td><td>PSNR 18.45 dB, LPIPS 0.319</td><td>released LVSM: 16.98 / 0.450</td></tr>
+      <tr><td>3 · Text → 3D object</td><td>a caption → 12 consistent views, then a 3D Gaussian splat</td><td>2,000 held-out captions (200 scored in full)</td><td>text match 38.0%, KID 0.09, 3DGS held-out LPIPS 0.202</td><td>real objects: 65.0%, 0.00, 0.127</td></tr>
+    </table></div>
+    <p class="small muted">PSNR in dB, higher is better. LPIPS is LPIPS-vgg, lower is better. 3DGS = a 3D Gaussian splat fitted
+      to the predicted views. 3DGS held-out LPIPS = fit the splat on 8 of the 12 generated views, render the other 4 and compare;
+      lower means more 3D-consistent views. KID = Kernel Inception Distance on DINOv3 features against real objects; lower is more realistic.</p>
+  </section>
+
+  <section id="one-image">
+    <h2>1 · One image → 3D object</h2>
+    <p>A camera adapter (a 60.6M-parameter transformer) moves the SE2 latent of <strong>one input photo</strong> to any new
+      camera, and the frozen SE2 decoder renders the new view. Each token gets the Plücker rays of its patch, and attention
+      uses PRoPE, so scores depend only on the relative pose of two views. The output head starts at zero, so before
+      training the adapter just copies the photo and training learns only the change. Only the adapter is trained; the SE2
+      encoder and decoder are never changed. For a 3D result, the adapter predicts 360 views (5 elevation rings × 72
+      azimuths) and a Gaussian splat is fitted to them.</p>
+    <p>Trained on 9,991 Objaverse objects + 728 GSO training objects; tested on 100 held-out GSO objects. Scores are the
+      mean over a 120-frame 360° camera path at 25° elevation, compared with renders of the true mesh.</p>
+    <div class="tablewrap"><table>
+      <tr><th></th><th class="num">PSNR / SSIM / LPIPS, all 100</th><th class="num">PSNR / SSIM / LPIPS, best 20</th></tr>
+      <tr><td>copy input (lower bound)</td><td class="num">14.49 / 0.768 / 0.233</td><td class="num">15.18 / 0.849 / 0.150</td></tr>
+      <tr class="best"><td>ours, direct (adapter views decoded by SE2)</td><td class="num">18.83 / 0.827 / 0.157</td><td class="num">21.86 / 0.909 / 0.071</td></tr>
+      <tr class="best"><td>ours, 3DGS of our views</td><td class="num">18.99 / 0.834 / 0.162</td><td class="num">22.27 / 0.916 / 0.070</td></tr>
+    </table></div>
+    <div class="grid3">
+      <figure>
+        <video controls preload="metadata" muted playsinline src="../03_3d_visualization/se3d/results/one_image_to_3d/best20/05_Mens_Gold_Cup_ASV_Dress_Casual_Venetian_in_Dark_Brown_Leather.mp4"></video>
+        <figcaption>Leather shoe (direct 22.68 dB / 0.064). Panels: input photo · true view · ours (direct) · ours (3DGS). Watch the back of the shoe, which the photo never shows.</figcaption>
+      </figure>
+      <figure>
+        <video controls preload="metadata" muted playsinline src="../03_3d_visualization/se3d/results/one_image_to_3d/best20/00_Razer_Naga_MMO_Gaming_Mouse.mp4"></video>
+        <figcaption>Gaming mouse (direct 21.11 dB / 0.053; copy input 12.73 / 0.143). Same panel order.</figcaption>
+      </figure>
+      <figure>
+        <video controls preload="metadata" muted playsinline src="../03_3d_visualization/se3d/results/one_image_to_3d/best20/06_Diamond_Visions_Scissors_Red.mp4"></video>
+        <figcaption>Red scissors (direct 22.09 dB / 0.068). A thin object: compare how the 3DGS panel keeps the blades in place.</figcaption>
+      </figure>
+    </div>
+    <p class="small muted">These are among the best 20 of the 100 test objects (lowest LPIPS of the direct views); the averages above
+      are the honest overall picture. All 20 videos: <a href="https://github.com/kaousheik-26/cmsc673-sphere-encoder/blob/main/03_3d_visualization/se3d/results/one_image_to_3d/README.md">one_image_to_3d/README.md</a>.</p>
+  </section>
+
+  <section id="scene">
+    <h2>2 · Scene from 2 posed views (DL3DV)</h2>
+    <p>An LVSM-style decoder-only transformer, started from the released LVSM weights, predicts the <strong>SE2 latent of a
+      new view</strong> of a scene from <strong>2 posed input images</strong>; a new latent head maps its output tokens to
+      SE2 tokens and the SE2 decoder turns them into the image. The final model fine-tunes the transformer and the SE2
+      decoder together. Trained on 9,649 DL3DV-10K scenes at 256 × 256; tested on 250 held-out scenes (2 samples per scene,
+      inputs 60 frames apart, 6 target views between them).</p>
+    <div class="tablewrap"><table>
+      <tr><th>method</th><th class="num">PSNR (dB) ↑</th><th class="num">LPIPS ↓</th></tr>
+      <tr class="best"><td>ours: transformer + fine-tuned SE2 decoder (final, 30K joint steps)</td><td class="num">18.45</td><td class="num">0.319</td></tr>
+      <tr><td>ours: transformer only, released SE2 decoder (100K steps)</td><td class="num">18.15</td><td class="num">0.331</td></tr>
+      <tr><td>LVSM released (pixels)</td><td class="num">16.98</td><td class="num">0.450</td></tr>
+      <tr><td>copy the nearer input</td><td class="num">12.50</td><td class="num">0.545</td></tr>
+      <tr><td>SE2 re-draw of the true view (reference ceiling)</td><td class="num">20.40</td><td class="num">0.221</td></tr>
+    </table></div>
+    <p class="small muted">"SE2 re-draw" encodes and decodes the true target view with SE2: the best a model that predicts SE2
+      latents with this decoder can do. On average we beat LVSM, but not on every scene: among our 20 best scenes LVSM is
+      ahead on several of them (for example −7.7 dB on one).</p>
+    <div class="grid2">
+      <figure>
+        <video controls preload="metadata" muted playsinline src="../03_3d_visualization/se3d/results/scene_two_views/trajectories/scene_00.mp4"></video>
+        <figcaption>New camera paths from the same 2 input images (final model): input 1 · input 2 · path · pan · dolly · orbit · spiral.
+          Training only asked for views between the two inputs, so pan, dolly, orbit and spiral test extrapolation. One of our best scenes (standard test: ours 31.2 dB, LVSM 32.1 dB).</figcaption>
+      </figure>
+      <figure>
+        <video controls preload="metadata" muted playsinline src="../03_3d_visualization/se3d/results/scene_two_views/trajectories/scene_04.mp4"></video>
+        <figcaption>Same layout on a scene where we beat LVSM by a large margin (standard test: ours 19.5 dB, LVSM 11.2 dB).</figcaption>
+      </figure>
+    </div>
+    <figure>
+      <video controls preload="metadata" muted playsinline src="../03_3d_visualization/se3d/results/scene_two_views/scenes/u40.mp4"></video>
+      <figcaption>Along the scene's real camera path (transformer-only model): input 1 · input 2 · true view · ours · LVSM.
+        Here ours scores 22.7 dB / 0.238 and LVSM 17.1 dB / 0.531; compare the last two panels.</figcaption>
+    </figure>
+    <p class="small muted">All 8 camera-path videos and 40 per-scene videos (our 20 best scenes, and the 20 where we beat LVSM most):
+      <a href="https://github.com/kaousheik-26/cmsc673-sphere-encoder/blob/main/03_3d_visualization/se3d/results/scene_two_views/README.md">scene_two_views/README.md</a>.</p>
+  </section>
+
+  <section id="text">
+    <h2>3 · Text → multi-view 3D object (SE3D)</h2>
+    <p>SE3D is a <strong>second sphere encoder on top of SE2</strong>. Its encoder compresses the 12 SE2 view latents of an
+      object (one view every 30° around it) into an object latent made of 5 azimuthal Fourier harmonics, on its own sphere.
+      Its decoder, conditioned on a CLIP caption embedding, maps the object latent back to 12 view latents. Like the Sphere
+      Encoder, it generates from noise in 4 steps (85°, classifier-free guidance 3). A fine-tuned SE2 decoder turns the
+      latents into images, and a 3D Gaussian splat fitted to the 12 views gives a 3D object. Trained on ~258K G-Objaverse
+      objects with Cap3D captions; tested on 2,000 held-out captions.</p>
+    <div class="tablewrap"><table>
+      <tr><th>200 of the 2,000 held-out captions</th><th class="num">text match (top-1 of 200) ↑</th><th class="num">KID ↓</th><th class="num">3DGS held-out LPIPS ↓</th></tr>
+      <tr><td>real objects</td><td class="num">65.0%</td><td class="num">0.00</td><td class="num">0.127</td></tr>
+      <tr><td>SE3D + released SE2 decoder</td><td class="num">38.5%</td><td class="num">0.17</td><td class="num">0.273</td></tr>
+      <tr class="best"><td>SE3D + fine-tuned SE2 decoder</td><td class="num">38.0%</td><td class="num">0.09</td><td class="num">0.202</td></tr>
+    </table></div>
+    <p class="small muted">Over all 2,000 held-out captions: KID 0.08 and 3DGS held-out LPIPS 0.209. 205 generations are judged realistic
+      <em>and</em> retrieve their own caption first among all 2,000. The examples below are the 20 most 3D-consistent of those 205,
+      so they are a best case (mean 3DGS held-out LPIPS 0.093).</p>
+    <div class="grid3">
+      <figure>
+        <video controls preload="metadata" muted playsinline src="../03_3d_visualization/se3d/results/text_to_3d/best20/00.mp4"></video>
+        <figcaption>"A white floor lamp with a square base and pole." Panels: nearest generated view · 3DGS at ring height · 3DGS 10° higher (a height the 12 views never show).</figcaption>
+      </figure>
+      <figure>
+        <video controls preload="metadata" muted playsinline src="../03_3d_visualization/se3d/results/text_to_3d/best20/02.mp4"></video>
+        <figcaption>"A red and black hammer with a red handle, resembling Thor's hammer." Same layout.</figcaption>
+      </figure>
+      <figure>
+        <video controls preload="metadata" muted playsinline src="../03_3d_visualization/se3d/results/text_to_3d/best20/17.mp4"></video>
+        <figcaption>"A modern pendant light with a black, hat-shaped shade." Same layout.</figcaption>
+      </figure>
+    </div>
+    <figure>
+      <img loading="lazy" src="../03_3d_visualization/se3d/results/text_to_3d/best20/16.jpg" alt="12 generated views of a blocky Starship Enterprise">
+      <figcaption>The 12 generated views for "A blocky, pixelated Starship Enterprise from Star Trek with twin nacelles and a saucer-shaped main body." Check that the shape turns smoothly from view to view.</figcaption>
+    </figure>
+    <figure>
+      <img loading="lazy" src="../03_3d_visualization/se3d/results/text_to_3d/decoder_comparison/03.jpg" alt="Decoder comparison for a brown pickup truck">
+      <figcaption>Effect of the fine-tuned SE2 decoder, "A brown pickup truck." Rows: SE3D decoded with the fine-tuned decoder · the same latents with the original SE2 decoder · the real held-out object.
+        The fine-tuned decoder removes most per-view artefacts (look at the roof and the wheels in row 2), but the generation is a different vehicle from the real one. From an earlier caption checkpoint (50K steps).</figcaption>
+    </figure>
+    <p class="small muted">All 20 examples and 12 decoder comparisons: <a href="https://github.com/kaousheik-26/cmsc673-sphere-encoder/blob/main/03_3d_visualization/se3d/results/text_to_3d/README.md">text_to_3d/README.md</a>.</p>
+  </section>
+
+  <section id="early">
+    <h2>Earlier routes: a fully frozen SE2</h2>
+    <p>Before the three tasks above, we asked whether a pretrained SE2 can show an object from a new camera with
+      <strong>no network trained at all</strong>.</p>
+    <ul class="tight">
+      <li><strong>Route 1, warp-and-fill.</strong> Move the photo to the new camera with monocular depth (MoGe-2) and let SE2 fill
+        what the photo cannot see, view by view. Five fixes took 5 GSO objects from 15.71 / 0.310 to 17.52 / 0.243 (PSNR / LPIPS);
+        15.8–16.2 dB on real CO3D photos. Its weakness: past about 45°, pale rim pixels from earlier filled views pile up, so
+        quality is best near the input view.</li>
+      <li><strong>Route 2, latent search.</strong> Given the <em>true</em> new view, search the SE2 latent that the frozen decoder turns
+        into it. Such a latent exists for every view we tried, and beats SE2 re-drawing the true view (LPIPS 0.027 vs 0.115
+        over about 150,000 searches on 9,991 objects). But the needed move in the latent is small, object-specific and not
+        linear: ridge maps barely beat "no change" (0.192 vs 0.219), and the average move never turns the object. This is
+        an upper bound, not a predictor, and it motivated training the adapter of task 1.</li>
+    </ul>
+    <div class="grid2">
+      <figure>
+        <img loading="lazy" src="../03_3d_visualization/se3d/results/warp_r1/figs/hat_ring_after_fixes.jpg" alt="Warp-and-fill hat ring after fixes">
+        <figcaption>Route 1 on the hat, from −90° to +90°, after the five fixes (hat: 14.74 → 18.05 dB). Quality drops away from the input view in the middle.</figcaption>
+      </figure>
+      <figure>
+        <img loading="lazy" src="../03_3d_visualization/se3d/results/latent_search/figs/average_move_does_not_turn_the_object.jpg" alt="Average latent move does not turn the object">
+        <figcaption>Route 2: adding the average latent move with growing strength (columns: input, strength 0, 1, 4, 16, true view) never turns the object, and at 16× it breaks the image.</figcaption>
+      </figure>
+    </div>
+    <p class="small muted">Details, all tables and commands: <a href="https://github.com/kaousheik-26/cmsc673-sphere-encoder/blob/main/03_3d_visualization/se3d/docs/early_routes_r1_r2.md">docs/early_routes_r1_r2.md</a>.</p>
+  </section>
+
+  <section id="run">
+    <h2>How to run</h2>
+    <p>Setup: install the root and se3d requirements, and download the SE2 Large ImageNet 256px fd-lite checkpoint (see the se3d README).
+      Data and weight paths of our runs are cluster paths set at the top of the files that use them.</p>
+<pre><code>pip install -r ../requirements.txt       # SE2 requirements (repository root)
+pip install -r se3d/requirements.txt     # se3d extras: gsplat, lpips, trimesh, ...
+cd 03_3d_visualization
+
+# Task 1: one photo -&gt; new views + 3D Gaussian splat + 360-degree video
+python -m se3d.routes.r3_adapter.orbit_gs --help
+
+# Task 2: 2 posed views -&gt; new views; held-out evaluation and new camera paths
+python -m se3d.routes.r4_lvsm.eval_unseen --help
+python -m se3d.routes.r4_lvsm.render_traj --help
+
+# Task 3: caption -&gt; 12 views of an object
+python -m se3d.routes.r5_se3d.show --ckpt &lt;se3d_ckpt&gt; --decoder_ckpt &lt;decoder_ckpt&gt; --dec_angle 20 --w 3 --out &lt;dir&gt;
+
+# Unit tests (CPU, under a minute)
+python -m pytest se3d/tests -q</code></pre>
+  </section>
+
+  <section id="links">
+    <h2>Detailed READMEs</h2>
+    <div class="btns">
+      <a class="btn" href="https://github.com/kaousheik-26/cmsc673-sphere-encoder/blob/main/03_3d_visualization/se3d/routes/r3_adapter/README.md">Task 1 method: r3_adapter</a>
+      <a class="btn" href="https://github.com/kaousheik-26/cmsc673-sphere-encoder/blob/main/03_3d_visualization/se3d/routes/r4_lvsm/README.md">Task 2 method: r4_lvsm</a>
+      <a class="btn" href="https://github.com/kaousheik-26/cmsc673-sphere-encoder/blob/main/03_3d_visualization/se3d/routes/r5_se3d/README.md">Task 3 method: r5_se3d</a>
+      <a class="btn" href="https://github.com/kaousheik-26/cmsc673-sphere-encoder/blob/main/03_3d_visualization/se3d/docs/code_map.md">Code map</a>
+      <a class="btn" href="https://github.com/kaousheik-26/cmsc673-sphere-encoder/blob/main/03_3d_visualization/se3d/tests/README.md">Tests</a>
+    </div>
+  </section>
+</main>
+<footer><div class="in">Code: <a href="https://github.com/kaousheik-26/cmsc673-sphere-encoder/tree/main/03_3d_visualization">03_3d_visualization/</a> on GitHub.</div></footer>
+</body>
+</html>
