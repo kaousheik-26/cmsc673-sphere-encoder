@@ -1,3 +1,42 @@
+## Working code for CMSC673 Capstone in Machine Learning
+
+What can a pretrained **Sphere Encoder 2 (SE2)** latent do beyond generating images? This repository collects four
+threads of the project. Each one lives in its own numbered folder with its own README (user guide), code and unit
+tests. The shared SE2 code (`sphere/`, `train.py`, `sample.py`, `edit.py`, `scripts/`) stays at the repository root
+and is used by all four.
+
+**Website:** https://kaousheik-26.github.io/cmsc673-sphere-encoder/ (one project page covering all four studies, with figures,
+videos and audio). Its source is in [`website/`](website/); rebuild and publish it with `bash website/build.sh --publish`.
+
+| # | Folder | Question | Start here |
+|---|---|---|---|
+| 01 | [`01_intrinsic/`](01_intrinsic/) | **Intrinsic properties of the latent.** Can a latent edit turn an RGB image into depth, normals or segmentation? Is the latent space biased toward one direction? Is the content code stable across an A → B → A class round trip? | [`01_intrinsic/README.md`](01_intrinsic/README.md) |
+| 02 | [`02_image_restoration/`](02_image_restoration/) | **Image restoration / inverse problems.** Can SE2 repair damaged images (blur, noise, haze, overexposure) and Gaussian-splatting artifacts, compared with restoration baselines? | [`02_image_restoration/README.md`](02_image_restoration/README.md) |
+| 03 | [`03_3d_visualization/`](03_3d_visualization/) | **3D with the SE2 latent.** One image → 3D object, a scene from 2 posed views, text → multi-view 3D object. | [`03_3d_visualization/README.md`](03_3d_visualization/README.md) |
+| 04 | [`04_audio_visual_generation/`](04_audio_visual_generation/) | **Audio and audio-visual generation.** Text → sound as mel spectrograms in the SE2 image/latent space, and "images that sound" (one canvas that is both a picture and a spectrogram). | [`04_audio_visual_generation/README.md`](04_audio_visual_generation/README.md) |
+
+```
+.
+├── 01_intrinsic/                 depth / normals / segmentation probes, latent bias, round-trip prior
+├── 02_image_restoration/             inverse problems: sphere_ir library, inverse/, baselines/, splat/, tests/
+├── 03_3d_visualization/          se3d package: image->3D, two-view scenes, text->3D
+├── 04_audio_visual_generation/   audio_text: text-to-audio and images that sound
+├── sphere/  train.py  sample.py  edit.py  cli_utils.py  scripts/  fdr6/   shared SE2 code (upstream)
+└── workspace/                    (git-ignored) checkpoints, datasets and outputs used by all folders
+```
+
+**Tests** run per folder (each folder has its own requirements):
+
+```bash
+PYTHONPATH=01_intrinsic python -m pytest 01_intrinsic/experiments
+python -m pytest 02_image_restoration
+cd 03_3d_visualization && python -m pytest se3d/tests -q && cd ..
+cd 04_audio_visual_generation/audio_text && python -m pytest && cd -
+```
+
+Each team member works on a separate branch (`dev-<member_name>`); finished work is merged into `main` and placed
+in the matching numbered folder.
+
 ## Sphere Encoder 2
 
 ### Installation
@@ -56,6 +95,4 @@ bash scripts/train_imagenet_512px.sh
 ```
 
 ### Evaluation
-### Animal Kingdom real frames (pixel loss)
 
-`scripts/ak_extract_frames.py` writes every stored 8 fps frame of the AK latent cache (`datasets/animal_kingdom/se2_base256_fps8`) as JPEG q95 4:4:4 to `datasets/animal_kingdom/frames256_fps8/<VIDEO_ID>/<j:05d>.jpg` (same `read_clip` preprocessing; frame j = latent row `start + j`); load windows with `scripts/ak_frames.py: load_window(video_id, first_frame, idx_list) -> uint8 [K,3,256,256]` (manifest window: `first_frame = offset - start`), alignment check in `scripts/ak_frames_check.py`.

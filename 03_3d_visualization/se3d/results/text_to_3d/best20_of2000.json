@@ -1,0 +1,227 @@
+{
+ "rule": "realistic AND CLIP top-1 of all prompts AND fg>0.02, then lowest GS held-out LPIPS",
+ "n_generations": 2000,
+ "n_pass": 205,
+ "best": [
+  {
+   "i": 447,
+   "seed": 5447,
+   "obj": "135_686229",
+   "caption": "A white floor lamp with a square base and pole.",
+   "clip": 0.2950630187988281,
+   "top1": true,
+   "realistic": true,
+   "heldout_lpips": 0.06175793707370758,
+   "fg": 0.039465587586164474
+  },
+  {
+   "i": 1537,
+   "seed": 6537,
+   "obj": "82_424471",
+   "caption": "A palm tree (royalty-free)",
+   "clip": 0.3082094192504883,
+   "top1": true,
+   "realistic": true,
+   "heldout_lpips": 0.06517352908849716,
+   "fg": 0.042967479676008224
+  },
+  {
+   "i": 143,
+   "seed": 5143,
+   "obj": "111_567247",
+   "caption": "A red and black hammer with a red handle, resembling Thor's hammer.",
+   "clip": 0.2683737874031067,
+   "top1": true,
+   "realistic": true,
+   "heldout_lpips": 0.07410940527915955,
+   "fg": 0.0306218471378088
+  },
+  {
+   "i": 1847,
+   "seed": 6847,
+   "obj": "156_793820",
+   "caption": "An irregularly shaped, elongated object with a wider, rounded section at one end and a narrower, forked section at the opposite end.",
+   "clip": 0.26811569929122925,
+   "top1": true,
+   "realistic": true,
+   "heldout_lpips": 0.07843154668807983,
+   "fg": 0.06605657190084457
+  },
+  {
+   "i": 414,
+   "seed": 5414,
+   "obj": "132_670678",
+   "caption": "Matte white plunger with a smooth, dome-shaped base and a straight, vertical handle.",
+   "clip": 0.30155178904533386,
+   "top1": true,
+   "realistic": true,
+   "heldout_lpips": 0.08021819591522217,
+   "fg": 0.10175959765911102
+  },
+  {
+   "i": 486,
+   "seed": 5486,
+   "obj": "139_705363",
+   "caption": "White plastic bone and a bone-shaped spoon.",
+   "clip": 0.2576049566268921,
+   "top1": true,
+   "realistic": true,
+   "heldout_lpips": 0.08560416102409363,
+   "fg": 0.036996208131313324
+  },
+  {
+   "i": 1614,
+   "seed": 6614,
+   "obj": "8_50849",
+   "caption": "Human figure standing upright with distinct limb and head shapes.",
+   "clip": 0.23955915868282318,
+   "top1": true,
+   "realistic": true,
+   "heldout_lpips": 0.08902691304683685,
+   "fg": 0.1079864501953125
+  },
+  {
+   "i": 711,
+   "seed": 5711,
+   "obj": "159_807976",
+   "caption": "A red triangular pyramid with one curved edge.",
+   "clip": 0.2806050181388855,
+   "top1": true,
+   "realistic": true,
+   "heldout_lpips": 0.08919220417737961,
+   "fg": 0.1008504256606102
+  },
+  {
+   "i": 1000,
+   "seed": 6000,
+   "obj": "38_201998",
+   "caption": "A wooden and stone pillar or column.",
+   "clip": 0.27903980016708374,
+   "top1": true,
+   "realistic": true,
+   "heldout_lpips": 0.09100869297981262,
+   "fg": 0.13441213965415955
+  },
+  {
+   "i": 1733,
+   "seed": 6733,
+   "obj": "99_507687",
+   "caption": "Pink cone-shaped vase.",
+   "clip": 0.3033512830734253,
+   "top1": true,
+   "realistic": true,
+   "heldout_lpips": 0.0951179638504982,
+   "fg": 0.18434779345989227
+  },
+  {
+   "i": 1392,
+   "seed": 6392,
+   "obj": "6_43680",
+   "caption": "A gray cylinder resembling a lampshade.",
+   "clip": 0.31683042645454407,
+   "top1": true,
+   "realistic": true,
+   "heldout_lpips": 0.09515513479709625,
+   "fg": 0.21812057495117188
+  },
+  {
+   "i": 372,
+   "seed": 5372,
+   "obj": "12_70988",
+   "caption": "White microphone on a stand.",
+   "clip": 0.2963429093360901,
+   "top1": true,
+   "realistic": true,
+   "heldout_lpips": 0.09650901705026627,
+   "fg": 0.045108795166015625
+  },
+  {
+   "i": 395,
+   "seed": 5395,
+   "obj": "130_664148",
+   "caption": "A futuristic sniper rifle with an integrated scope and a skeletal stock design.",
+   "clip": 0.24883446097373962,
+   "top1": true,
+   "realistic": true,
+   "heldout_lpips": 0.09980395436286926,
+   "fg": 0.03220367431640625
+  },
+  {
+   "i": 1741,
+   "seed": 6741,
+   "obj": "9_56623",
+   "caption": "A curvy glass bottle with a green cap and a label featuring nutritional facts and fruit imagery.",
+   "clip": 0.25056859850883484,
+   "top1": true,
+   "realistic": true,
+   "heldout_lpips": 0.10287389159202576,
+   "fg": 0.18115234375
+  },
+  {
+   "i": 182,
+   "seed": 5182,
+   "obj": "115_585691",
+   "caption": "A small gun with a blue and green handle and a triangle on it.",
+   "clip": 0.2678738236427307,
+   "top1": true,
+   "realistic": true,
+   "heldout_lpips": 0.10318605601787567,
+   "fg": 0.043015800416469574
+  },
+  {
+   "i": 657,
+   "seed": 5657,
+   "obj": "154_782330",
+   "caption": "A pink and grey spaceship-like plane with a gun feature.",
+   "clip": 0.2709147334098816,
+   "top1": true,
+   "realistic": true,
+   "heldout_lpips": 0.10726851224899292,
+   "fg": 0.057872772216796875
+  },
+  {
+   "i": 1902,
+   "seed": 6902,
+   "obj": "42_223395",
+   "caption": "A blocky, pixelated Starship Enterprise from Star Trek with twin nacelles and a saucer-shaped main body.",
+   "clip": 0.2698359787464142,
+   "top1": true,
+   "realistic": true,
+   "heldout_lpips": 0.10863295197486877,
+   "fg": 0.07071304321289062
+  },
+  {
+   "i": 1926,
+   "seed": 6926,
+   "obj": "56_290499",
+   "caption": "A modern pendant light with a black, hat-shaped shade.",
+   "clip": 0.3231833279132843,
+   "top1": true,
+   "realistic": true,
+   "heldout_lpips": 0.1091231033205986,
+   "fg": 0.12138621509075165
+  },
+  {
+   "i": 1452,
+   "seed": 6452,
+   "obj": "75_387010",
+   "caption": "A fossilized bone fragment with a robust, slightly curved shaft and an irregular, textured end.",
+   "clip": 0.2789187729358673,
+   "top1": true,
+   "realistic": true,
+   "heldout_lpips": 0.11137493699789047,
+   "fg": 0.07904689013957977
+  },
+  {
+   "i": 1967,
+   "seed": 6967,
+   "obj": "79_408839",
+   "caption": "A weathered, elongated stone tool with a rounded broad end tapering to a narrower, slightly pointed tip.",
+   "clip": 0.28560274839401245,
+   "top1": true,
+   "realistic": true,
+   "heldout_lpips": 0.11138326674699783,
+   "fg": 0.09860102832317352
+  }
+ ]
+}

@@ -1,0 +1,19 @@
+# Extra packages for se3d/ (install the repository root requirements.txt first).
+# Versions used for all results; CUDA 12.4 builds of torch / torchvision.
+torch==2.6.0
+torchvision==0.21.0
+gsplat==1.5.3                # 3D Gaussian splat fitting / rendering (CUDA)
+lpips                        # LPIPS-vgg image metric and loss
+imageio==2.38.1
+imageio-ffmpeg==0.6.0        # mp4 writing
+numpy
+pillow
+scipy
+opencv-python
+trimesh                      # GSO mesh loading
+huggingface_hub
+transformers                 # CLIP ViT-L/14 text / image towers (captions, text match)
+pytest                       # unit tests
+# Needed only by some scripts (install from source):
+#   nvdiffrast  (ground-truth mesh rendering: se3d/geometry/render_mesh.py)      https://github.com/NVlabs/nvdiffrast
+#   MoGe-2      (monocular depth, early route 1: se3d/geometry/depth.py)         https://github.com/microsoft/MoGe
