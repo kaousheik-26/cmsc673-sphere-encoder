@@ -1,0 +1,46 @@
+<title>FrameFlow-PF Full-Data Samples</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Source+Serif+4:opsz,wght@8..60,600;8..60,700&family=IBM+Plex+Sans:wght@400;500;600&display=swap">
+<style>
+:root{--bg:#f4f5f1;--panel:#ffffff;--ink:#1d221f;--mute:#5f6b64;--line:#dfe3dc;--accent:#2f5d50;--good:#2e7d4f;
+--f-display:"Source Serif 4",Georgia,serif;--f-body:"IBM Plex Sans",system-ui,sans-serif}
+@media (prefers-color-scheme: dark){:root:not([data-theme="light"]){--bg:#121614;--panel:#1a201d;--ink:#e7ece8;--mute:#9aa79f;--line:#2c3530;--accent:#7fc0a8;--good:#6fcf97;color-scheme:dark}}
+:root[data-theme="dark"]{--bg:#121614;--panel:#1a201d;--ink:#e7ece8;--mute:#9aa79f;--line:#2c3530;--accent:#7fc0a8;--good:#6fcf97;color-scheme:dark}
+*{box-sizing:border-box}
+body{background:var(--bg);color:var(--ink);font:15px/1.55 var(--f-body);padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px));padding-block:20px 48px}
+main{max-width:1320px;margin:0 auto;display:grid;gap:26px}
+h1,h2{font-family:var(--f-display);margin:0;text-wrap:balance}
+h1{font-size:30px}h2{font-size:22px}
+p{margin:0;max-width:78ch;color:var(--mute)}
+.split{display:grid;gap:14px}
+.sh{display:grid;gap:4px}
+.tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:10px}
+.t{background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:10px 14px;display:grid;gap:2px;min-width:0}
+.t .l{font-size:12px;color:var(--mute);letter-spacing:.02em}
+.t .b{font-family:var(--f-display);font-size:28px;font-weight:600;font-variant-numeric:tabular-nums;line-height:1.15}
+.t .s{font-size:12px;color:var(--mute);font-variant-numeric:tabular-nums}
+figure{margin:0;display:grid;gap:6px}
+video{width:100%;max-width:100%;height:auto;display:block;border-radius:6px;background:#000;border:1px solid var(--line)}
+figcaption{font-size:13px;color:var(--mute)}
+.tw{overflow-x:auto;background:var(--panel);border:1px solid var(--line);border-radius:8px}
+table{border-collapse:collapse;width:100%;font-size:13px;font-variant-numeric:tabular-nums}
+th,td{padding:6px 12px;text-align:right;border-bottom:1px solid var(--line);white-space:nowrap}
+th:first-child,td:first-child{text-align:left}
+th{font-weight:600;color:var(--mute);font-size:12px}
+tbody tr:last-child td{border-bottom:0}
+td.win{color:var(--good);font-weight:600}
+td.old{color:var(--mute)}
+details{display:grid;gap:6px}
+summary{cursor:pointer;color:var(--accent);font-size:14px;font-weight:500;padding:4px 0}
+.cmp{border-left:3px solid var(--line);padding-left:12px;margin-top:6px}
+</style>
+<main>
+<header style="display:grid;gap:8px">
+<h1>FrameFlow-PF Full-Data Samples</h1>
+<p>The model trained on the full Animal Kingdom set, at step {{STEP}} of 200,000, next to the same clips at step {{OLD}}. Each clip starts from one real frame; the model generates the next 4 seconds (32 frames at 8 fps). {{NT}} training clips and {{NE}} test clips, picked at random (no scene cuts) and fixed so later checkpoints can be compared on the same clips.</p>
+{{CHANGE}}
+<p>Generated clips look like plausible animals in the right scene, but they drift from the real clip: the animal turns or steps differently. LPIPS punishes that drift, so it stays above freeze (just repeating frame 0) on most clips; green marks the clips where the model beat freeze. The decoder is fine-tuned along with the model, so the freeze and decoded-real scores also shift slightly between checkpoints. The middle row shows the best the decoder can do; its faint grid texture comes from the decoder, not the model.</p>
+</header>
+{{TRAIN}}
+{{TEST}}
+</main>

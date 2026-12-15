@@ -1,0 +1,192 @@
+<title>SE2 Images that Sound</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap">
+<style>
+/* Layout: a lab-notebook column; spectrogram canvases run full width, teacher above student, so the two read as one strip pair. */
+:root {
+  --bg: #f3f4f2; --surface: #ffffff; --ink: #1b1f1d; --muted: #5d6662; --line: #d9ddd9;
+  --teacher: #7a5a12; --student: #146b66; --bad: #a3382c; --chip: #e7eae7;
+  --f-display: "Instrument Sans", "Helvetica Neue", Arial, sans-serif;
+  --f-body: "Instrument Sans", "Helvetica Neue", Arial, sans-serif;
+  --f-mono: "JetBrains Mono", ui-monospace, Menlo, Consolas, monospace;
+}
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) {
+  --bg: #131614; --surface: #1b1f1d; --ink: #e6e9e6; --muted: #9aa39f; --line: #2d3330;
+  --teacher: #d9ae52; --student: #4fc2b9; --bad: #e07a6c; --chip: #252a27; color-scheme: dark } }
+:root[data-theme="dark"] {
+  --bg: #131614; --surface: #1b1f1d; --ink: #e6e9e6; --muted: #9aa39f; --line: #2d3330;
+  --teacher: #d9ae52; --student: #4fc2b9; --bad: #e07a6c; --chip: #252a27; color-scheme: dark }
+body { background: var(--bg); color: var(--ink); font-family: var(--f-body); font-size: 15px; line-height: 1.55; }
+.wrap { max-width: 1080px; margin: 0 auto; padding-block: 40px 80px;
+  padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px));
+  display: flex; flex-direction: column; gap: 48px; }
+h1, h2, h3 { font-family: var(--f-display); text-wrap: balance; margin: 0; letter-spacing: -0.01em; }
+h1 { font-size: 2.1rem; font-weight: 700; }
+h2 { font-size: 1.4rem; font-weight: 600; }
+h3 { font-size: 1.05rem; font-weight: 600; }
+p { margin: 0; max-width: 68ch; }
+.muted { color: var(--muted); }
+.mono, td.num, .score { font-family: var(--f-mono); font-variant-numeric: tabular-nums; }
+section { display: flex; flex-direction: column; gap: 16px; }
+.eyebrow { font-family: var(--f-mono); font-size: 0.75rem; letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted); }
+header { display: flex; flex-direction: column; gap: 12px; }
+.verdicts { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 12px; }
+.verdict { background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 16px; display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.pill { align-self: flex-start; font-family: var(--f-mono); font-size: 0.72rem; padding: 2px 8px; border-radius: 99px; letter-spacing: 0.04em; text-transform: uppercase; }
+.pill.ok { background: color-mix(in srgb, var(--student) 18%, transparent); color: var(--student); }
+.pill.no { background: color-mix(in srgb, var(--bad) 18%, transparent); color: var(--bad); }
+.tbl { overflow-x: auto; background: var(--surface); border: 1px solid var(--line); border-radius: 8px; }
+table { border-collapse: collapse; width: 100%; font-size: 0.9rem; }
+th, td { padding: 8px 12px; text-align: left; border-bottom: 1px solid var(--line); white-space: nowrap; }
+th { font-weight: 600; color: var(--muted); font-size: 0.8rem; }
+tr:last-child td { border-bottom: 0; }
+td.num { text-align: right; } th.num { text-align: right; }
+tr.t td:first-child { color: var(--teacher); font-weight: 600; }
+tr.s td:first-child { color: var(--student); font-weight: 600; }
+tr.hl td { background: color-mix(in srgb, var(--student) 8%, transparent); }
+.controls { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.seg { display: inline-flex; border: 1px solid var(--line); border-radius: 6px; overflow: hidden; }
+.seg button { font: inherit; font-size: 0.85rem; border: 0; background: var(--surface); color: var(--ink); padding: 6px 12px; cursor: pointer; }
+.seg button[aria-pressed="true"] { background: var(--ink); color: var(--bg); }
+button:focus-visible, audio:focus-visible { outline: 2px solid var(--student); outline-offset: 2px; }
+.classes { display: flex; flex-direction: column; gap: 28px; }
+.cls { display: flex; flex-direction: column; gap: 10px; padding-top: 16px; border-top: 1px solid var(--line); }
+.cls-head { display: flex; flex-wrap: wrap; gap: 4px 16px; align-items: baseline; }
+.prompts { display: flex; flex-wrap: wrap; gap: 6px; }
+.prompt { font-size: 0.82rem; background: var(--chip); border-radius: 4px; padding: 2px 8px; }
+.prompt b { font-weight: 600; color: var(--muted); margin-right: 4px; }
+.strip { display: grid; grid-template-columns: 92px 1fr; gap: 6px 12px; align-items: center; }
+.strip .who { font-family: var(--f-mono); font-size: 0.78rem; display: flex; flex-direction: column; gap: 2px; }
+.who.t { color: var(--teacher); } .who.s { color: var(--student); }
+.canvas { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.canvas img { width: 100%; aspect-ratio: 992 / 256; max-width: 100%; display: block; border-radius: 3px; background: #000; image-rendering: auto; }
+.canvas audio { width: 100%; height: 32px; }
+.score { font-size: 0.75rem; color: var(--muted); }
+@media (max-width: 560px) { .strip { grid-template-columns: 1fr; } .strip .who { flex-direction: row; gap: 8px; } }
+.zs-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 16px; }
+.zs { background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 12px; display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.zs-row { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
+.zs-row figure { margin: 0; display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.zs-row img { width: 100%; aspect-ratio: 1; max-width: 100%; border-radius: 3px; display: block; }
+.zs-row img.mel { aspect-ratio: 768 / 80; }
+.zs-row figcaption { font-family: var(--f-mono); font-size: 0.7rem; color: var(--muted); }
+.zs audio { width: 100%; height: 28px; }
+ul.notes { margin: 0; padding-left: 20px; display: flex; flex-direction: column; gap: 6px; max-width: 72ch; }
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+</style>
+
+<div class="wrap">
+  <header>
+    <div class="eyebrow">SE2 audio · 14 event classes · 30 Nov 2026</div>
+    <h1>Images that Sound in SE2</h1>
+    <p class="muted">One grayscale canvas that is both a picture (scored by CLIP against an image prompt) and a spectrogram (played through a vocoder and scored by CLAP against a sound prompt). The teacher is the Images that Sound method (Chen, Geng and Owens, NeurIPS 2024): Stable Diffusion 1.5 and Auffusion denoise one shared latent. I tried two ways of getting the same thing out of SE2.</p>
+  </header>
+
+  <div class="verdicts">
+    <div class="verdict"><span class="pill ok">Works</span><h3>Distillation into SE2's latent</h3>
+      <p class="muted">A DiT in frozen SE2's latent, trained on 2,100 teacher canvases, matches the teacher's sound score on seen and held-out prompt pairs. Its pictures score lower than the teacher's.</p></div>
+    <div class="verdict"><span class="pill no">Does not work</span><h3>Zero-shot mixing of two SE2 models</h3>
+      <p class="muted">Averaging the released image SE2 and the audio SE2 at every sampling step gives neither a recognisable picture nor a recognisable sound.</p></div>
+  </div>
+
+  <section id="scores">
+    <h2>Distillation scores</h2>
+    <p class="muted">Means over 8 samples per pair for the student and over all teacher samples for that pair. Seen = one training pair per class (the painting prompt with the first sound prompt); held-out = an image prompt and a sound prompt never used in training. Higher is better.</p>
+    <div class="tbl"><table id="t-scores"></table></div>
+    <p class="muted score">Time per sample: student is measured (50 steps, batch 8, sampling plus SE2 decode on one A6000). Teacher is approximate: wall clock of the data run (100 steps, batch 10, two diffusion models, including vocoder and scoring) divided by samples per GPU.</p>
+  </section>
+
+  <section id="gallery">
+    <h2>Teacher and student, class by class</h2>
+    <p class="muted">For each pair, the canvas shown is the best of its samples by combined CLIP and CLAP rank (best of 50 or 20 for the teacher, best of 8 for the student, guidance 3). The image is the picture; play it to hear the sound. The last 32 px band of the canvas is cropped, as in the paper.</p>
+    <div class="controls">
+      <div class="seg" role="group" aria-label="Prompt pair">
+        <button id="b-test" aria-pressed="true">Held-out pair</button>
+        <button id="b-train" aria-pressed="false">Seen pair</button>
+      </div>
+    </div>
+    <div class="classes" id="classes"></div>
+  </section>
+
+  <section id="zeroshot">
+    <h2>Zero-shot: two SE2 models on one canvas</h2>
+    <p class="muted">At each of 9 steps (noise angle 85° down to 5°), the released SE2 decodes the canvas for an ImageNet class and the event audio SE2 decodes it for a sound prompt; the two outputs are averaged with audio weight w. 12 classes (pigeon and cough have no ImageNet match), 8 samples each. Chance for the 14-way sound accuracy is 7%.</p>
+    <div class="tbl"><table id="t-zs"></table></div>
+    <div class="zs-grid" id="zs"></div>
+  </section>
+
+  <section id="notes">
+    <h2>What to take from this</h2>
+    <ul class="notes">
+      <li>The student's canvases lean towards the sound: harmonic streaks are clear, the picture is often faint. Its CLIP score is about 0.03 below the teacher's on both splits.</li>
+      <li>Faint vertical seams every 256 px come from encoding the 256 × 1024 canvas as four SE2 tiles.</li>
+      <li>Guidance 3 is the best trade-off. Guidance 1 loses about 0.12 CLAP; guidance 5 lowers both scores slightly.</li>
+      <li>Zero-shot fails mainly because the two SE2 models have separate encoders, so each re-encodes the shared canvas differently at every step. The teacher's two models share one latent. Even the audio-only setting (w = 1) is weak in this short 9-step loop.</li>
+    </ul>
+  </section>
+</div>
+
+<script>
+const NAMES = {bird_chirp:"Bird chirp",dog_bark:"Dog bark",cat_meow:"Cat meow",rooster_crow:"Rooster crow",duck_quack:"Duck quack",sheep_bleat:"Sheep bleat",pig_oink:"Pig oink",horse_neigh:"Horse neigh",cow_moo:"Cow moo",frog_croak:"Frog croak",pigeon_coo:"Pigeon coo",church_bell:"Church bell",gunshot:"Gunshot",cough:"Cough"};
+const f3 = v => (v == null ? "–" : v.toFixed(3));
+const esc = s => String(s).replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+let D, split = "test";
+try { const s = localStorage.getItem("its-split"); if (s === "train" || s === "test") split = s; } catch (e) {}
+
+function scores() {
+  const S = D.summary, teacherSec = 106 * 60 * 4 / 4480;
+  const row = (cls, name, tr, te, sec, hl) =>
+    `<tr class="${cls}${hl ? " hl" : ""}"><td>${name}</td><td class="num">${f3(tr.clip)}</td><td class="num">${f3(tr.clap)}</td><td class="num">${f3(te.clip)}</td><td class="num">${f3(te.clap)}</td><td class="num">${sec}</td></tr>`;
+  let h = `<thead><tr><th></th><th class="num">Seen CLIP</th><th class="num">Seen CLAP</th><th class="num">Held-out CLIP</th><th class="num">Held-out CLAP</th><th class="num">s / sample</th></tr></thead><tbody>`;
+  h += row("t", "Teacher (SD 1.5 + Auffusion)", S.train.teacher, S.test.teacher, "≈ " + teacherSec.toFixed(1), false);
+  for (const c of ["1.0", "3.0", "5.0"])
+    h += row("s", `SE2 student, guidance ${parseFloat(c)}`, S.train.distilled[c], S.test.distilled[c], S.test.sec[c].toFixed(2), c === "3.0");
+  document.getElementById("t-scores").innerHTML = h + "</tbody>";
+
+  const Z = D.zeroshot.summary;
+  let z = `<thead><tr><th>Audio weight w</th><th class="num">Image CLIP</th><th class="num">Sound CLAP</th><th class="num">14-way sound accuracy</th></tr></thead><tbody>`;
+  for (const w of D.zeroshot.weights) {
+    const r = Z[w.toFixed(1)] || Z[String(w)];
+    const lab = w === 0 ? "0 (image model only)" : w === 1 ? "1 (audio model only)" : String(w);
+    z += `<tr><td>${lab}</td><td class="num">${f3(r.clip)}</td><td class="num">${f3(r.clap)}</td><td class="num">${(r.clap_acc * 100).toFixed(0)}%</td></tr>`;
+  }
+  document.getElementById("t-zs").innerHTML = z + "</tbody>";
+}
+
+function strip(kind, who, m) {
+  return `<div class="who ${kind}"><span>${who}</span><span class="score">CLIP ${f3(m.clip)}</span><span class="score">CLAP ${f3(m.clap)}</span></div>
+    <div class="canvas"><img src="${m.img}" alt="${who} canvas" loading="lazy" width="992" height="256"><audio controls preload="none" src="${m.audio}"></audio>
+    <span class="score">mean over samples: CLIP ${f3(m.mean_clip)} · CLAP ${f3(m.mean_clap)}</span></div>`;
+}
+
+function gallery() {
+  document.getElementById("b-test").setAttribute("aria-pressed", split === "test");
+  document.getElementById("b-train").setAttribute("aria-pressed", split === "train");
+  document.getElementById("classes").innerHTML = D.classes.map(c => {
+    const p = c.pairs.find(q => q.split === split);
+    return `<article class="cls"><div class="cls-head"><h3>${NAMES[c.cls] || c.cls}</h3></div>
+      <div class="prompts"><span class="prompt"><b>image</b>${esc(p.image_prompt)}</span><span class="prompt"><b>sound</b>${esc(p.audio_prompt)}</span></div>
+      <div class="strip">${strip("t", "Teacher", p.teacher)}${strip("s", "SE2 student", p.distilled)}</div></article>`;
+  }).join("");
+}
+
+function zeroshot() {
+  const by = {};
+  for (const r of D.zeroshot.rows) (by[r.cls] ||= {})[r.w] = r;
+  document.getElementById("zs").innerHTML = Object.entries(by).map(([cls, ws]) => {
+    const any = Object.values(ws)[0];
+    const fig = w => { const r = ws[w]; if (!r) return "<figure></figure>";
+      return `<figure><img src="${r.img}" alt="canvas, w ${w}" loading="lazy"><img class="mel" src="${r.mel}" alt="mel, w ${w}" loading="lazy">
+        <figcaption>w ${w} · CLIP ${f3(r.clip)} · CLAP ${f3(r.clap)}</figcaption><audio controls preload="none" src="${r.audio}"></audio></figure>`; };
+    return `<div class="zs"><h3>${NAMES[cls] || cls}</h3><div class="prompts"><span class="prompt"><b>image</b>${esc(any.imagenet)}</span><span class="prompt"><b>sound</b>${esc(any.sound)}</span></div>
+      <div class="zs-row">${fig(0)}${fig(0.5)}${fig(1)}</div></div>`;
+  }).join("");
+}
+
+for (const s of ["test", "train"]) document.getElementById("b-" + s).addEventListener("click", () => {
+  split = s; try { localStorage.setItem("its-split", s); } catch (e) {} gallery(); });
+
+fetch("data.json").then(r => r.json()).then(d => { D = d; scores(); gallery(); zeroshot(); })
+  .catch(() => { document.getElementById("classes").textContent = "The results file did not load. Reload the page to try again."; });
+</script>
