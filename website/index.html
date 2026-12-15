@@ -34,12 +34,10 @@
     <li class="sub"><a href="#p3-scene">Scene from 2 views</a></li>
     <li class="sub"><a href="#p3-text">Text → 3D</a></li>
     <li class="sub"><a href="#p3-early">Earlier routes</a></li>
-    <li><a href="#p4">Video generation</a></li>
-    <li class="sub"><a href="#p4-paths">Videos as sphere paths</a></li>
-    <li class="sub"><a href="#p4-predictors">FrameNet vs RotNet</a></li>
-    <li class="sub"><a href="#p4-scale">Bigger doesn't help</a></li>
-    <li class="sub"><a href="#p4-animals">Animal Kingdom FrameFlow</a></li>
-    <li class="sub"><a href="#p4-halfsphere">Half-image completion</a></li>
+    <li><a href="#p4">Image-to-video synthesis</a></li>
+    <li class="sub"><a href="#p4-flow">Two flow models</a></li>
+    <li class="sub"><a href="#p4-samples">Samples and sphere paths</a></li>
+    <li class="sub"><a href="#p4-numbers">Reference points</a></li>
     <li><a href="#p5">Audio-visual generation</a></li>
     <li class="sub"><a href="#p5-method">Method</a></li>
     <li class="sub"><a href="#p5-results">Results</a></li>
@@ -55,15 +53,15 @@
     <p class="hero-names">Apoorva Kulkarni, Aryan Bhosale, Hemanth Nandakumar, Kaousheik Jayakumar, Vinayak Gupta</p>
     <div class="hero-links">
       <a class="pill-btn" href="https://github.com/kaousheik-26/cmsc673-sphere-encoder">Code</a>
-      <a class="pill-btn light" href="#p1">Intrinsic properties</a> <a class="pill-btn light" href="#p2">Image restoration</a> <a class="pill-btn light" href="#p3">3D visualization</a> <a class="pill-btn light" href="#p4">Video generation</a> <a class="pill-btn light" href="#p5">Audio-visual generation</a>
+      <a class="pill-btn light" href="#p1">Intrinsic properties</a> <a class="pill-btn light" href="#p2">Image restoration</a> <a class="pill-btn light" href="#p3">3D visualization</a> <a class="pill-btn light" href="#p4">Image-to-video generation</a> <a class="pill-btn light" href="#p5">Audio-visual generation</a>
     </div>
   </div>
 
   <div class="tldr"><div class="tldr-label">TL;DR</div><div>We probe a pretrained Sphere Encoder 2 latent five ways.
     It already encodes approximate <b>depth and sky masks</b> that one latent move can expose; it <b>repairs blurred, noisy,
     hazy and overexposed images</b> with no restoration training; small models inside it support <b>3D</b> (image → object,
-    two-view scenes, text → object); single-frame <b>video predictors</b> learn how far a video moves in the latent but
-    not which way, so freezing the first frame stays hard to beat; and, with spectrograms drawn as images, it <b>generates sound and "images that
+    two-view scenes, text → object); flow-matching models generate plausible <b>video</b> from one frame, steadier when all frames are
+    generated together, but not the direction the animal moves; and, with spectrograms drawn as images, it <b>generates sound and "images that
     sound"</b>, though each result has clear limits.</div></div>
 
   <section id="background">
@@ -594,159 +592,241 @@ python -m pytest se3d/tests -q</code></pre>
 </section>
 <section id="p4" class="study">
   <div class="study-num">Study 4</div>
-  <h2>Video generation from a single frame</h2>
-  <p class="question">Shown only the first frame of a video, can a model predict the later frames inside the SE2 latent space?</p>
-  <p>Only partly. Every frame of a video can be found in the SE2 latent space, so a video is a path on the sphere. But small
-      predictors trained from the first frame learn how far the video moves, not which way: on 16 new clips each one is
-      worse than simply freezing the first frame (best 20.4&deg; vs 13.6&deg; of error). Given the true direction, the same
-      model drops to 4.5&deg;. On real animal videos, a 132M-parameter flow-matching model produces plausible motion
-      (FD-DINO 27.78 vs 41.70 for freezing), but it still loses to freezing on LPIPS, and its direction is about 74&deg; off.</p>
-  <div class="btns"><a class="btn solid" href="04_video_generation/pages/index.html">Overview page (all experiments)</a> <a class="btn solid" href="04_video_generation/pages/compare.html">FrameNet vs RotNet</a> <a class="btn" href="04_video_generation/pages/rotnet.html">RotNet page</a> <a class="btn" href="04_video_generation/pages/fn106m.html">FrameNet 10M vs 106M</a> <a class="btn" href="https://github.com/kaousheik-26/cmsc673-sphere-encoder/tree/main/04_video_generation">Code and README</a></div>
+  <h2>Image-to-video synthesis</h2>
+  <p class="question">Shown only the first frame of a video, can a model generate the later frames inside the SE2 latent space?</p>
+  <p>Only partly. A flow-matching model can generate a video's path on the SE2 sphere from one frame. Generating all frames
+      together under the flow loss alone is steadier and more accurate than generating each frame on its own. Neither model
+      recovers which way the animal moves, and both lose to freezing the first frame on LPIPS.</p>
   <div class="sub">
-    <h3 id="p4-paths">Videos as paths on the sphere</h3>
-    <p>SE2 maps every 256&nbsp;&times;&nbsp;256 image to one point on a sphere (256 tokens &times; 384 numbers = 98,304 numbers,
-      on a sphere of radius &radic;98,304 &asymp; 313.5). A video is therefore a path of points, and predicting a video means
-      predicting where that path goes. The test data are 5&nbsp;s clips (81 frames at 16&nbsp;fps) generated from text prompts by
-      the open Wan2.1 T2V 1.3B model, centre-cropped to 256&nbsp;&times;&nbsp;256: 24 training clips and 16 test clips from prompts that
-      do not overlap. The encoder and decoder are frozen (<code>sphere2-base-imagenet-256px</code>).</p>
+    <h3 id="p4-flow">Two flow models on real animal video</h3>
     <ul class="tight">
-      <li><strong>Holding a video works.</strong> Searching a latent for each frame, starting from the previous frame's latent
-        (150 Adam steps, LPIPS + L1), redraws the clips at LPIPS 0.068, against 0.215 for the encoder's own redraw, and quality
-        does not decay over the 5&nbsp;s.</li>
-      <li><strong>Extrapolating the path does not.</strong> The encoder's path turns about 96&deg; per frame on average (90&deg; is a
-        random walk), so "keep going in the same direction" predicts the next frame worse than "copy the last frame"
-        (8.1&deg; vs 5.3&deg; error). Rolling out 5&nbsp;s from two frames, with extrapolation or a fitted linear map, breaks down
-        within about a second, and freezing the first frame beats every such predictor.</li>
+      <li><strong>Per frame</strong> (132M, 200,000 steps): each frame is generated on its own from frame 0, under seven losses, with the
+        SE2 decoder fine-tuned jointly.</li>
+      <li><strong>All frames</strong> (176M, 100,000 steps): a space-time transformer denoises 16 frames together under the flow loss alone.
+        One variant adds synthetic clips to the training set.</li>
     </ul>
-    <div class="grid2">
-      <figure>
-        <video controls preload="metadata" muted playsinline loop src="04_video_generation/pages/media/base_search_clip05_cat_turning.mp4"></video>
-        <figcaption>"Cat turning" training clip. Columns: true frame (Wan2.1) &middot; encoder redraw &middot; searched latent. The
-          search uses the true frames, so it is an upper bound on what a predictor could reach, not generation.</figcaption>
-      </figure>
-      <figure>
-        <img loading="lazy" src="04_video_generation/pages/media/sphere_encoder.png" alt="Encoder latent paths of the 24 training clips on the sphere">
-        <figcaption>Encoder latent paths of the 24 training clips, all starting at the north pole (frame 0). Distance from the pole is
-          the true angle from frame 0; the direction around the pole uses each clip's top 2 directions of movement, so sideways
-          positions are an approximation.</figcaption>
-      </figure>
-    </div>
-  </div><div class="sub">
-    <h3 id="p4-predictors">FrameNet and RotNet: how far vs which way</h3>
-    <p>Both models read the frozen SE2 latent of frame 0 plus a time <i>t</i>, and output the latent of frame <i>t</i>. They share a
-      small transformer body (4 blocks, width 384, time injected through adaptive LayerNorm) and differ only in the head:</p>
-    <ul class="tight">
-      <li><strong>FrameNet</strong> (10.15M parameters) outputs one arrow, tangent to the sphere at frame 0, and walks along the sphere
-        by it (the exp map). It is trained with one loss, 1&nbsp;&minus;&nbsp;cos of the angle between guess and true frame, so distance
-        and direction errors are tangled together.</li>
-      <li><strong>RotNet</strong> (10.44M) splits the guess into <em>how far</em> (one angle) and <em>which way</em> (a unit direction),
-        each with its own loss: |angle error|/10&deg; + (1&nbsp;&minus;&nbsp;cos of the direction error). 1&deg; of distance error costs the same
-        as 26&deg; of direction error. One variant also sees frame 2 as a hint.</li>
-    </ul>
-    <p>Both see 64 random (clip, frame) pairs per step from the 24 training clips and train for 4,000 steps; the errors below
-      are on the 16 new clips, averaged over every frame after the first.</p>
     <div class="tablewrap"><table>
-      <tr><th>Model (16 new clips)</th><th class="num">Angle error &darr;</th><th class="num">How far off &darr;</th><th class="num">Which way off &darr;</th></tr>
-      <tr class="best"><td>Freeze the first frame</td><td class="num">13.6&deg;</td><td class="num"></td><td class="num"></td></tr>
-      <tr><td>FrameNet 10M</td><td class="num">21.3&deg;</td><td class="num">5.8&deg;</td><td class="num">82&deg;</td></tr>
-      <tr><td>FrameNet 106M</td><td class="num">21.9&deg;</td><td class="num">6.0&deg;</td><td class="num">82&deg;</td></tr>
-      <tr><td>RotNet 10M</td><td class="num">20.4&deg;</td><td class="num">4.5&deg;</td><td class="num">82&deg;</td></tr>
-      <tr><td>RotNet after 200k steps</td><td class="num">21.0&deg;</td><td class="num">4.8&deg;</td><td class="num">84&deg;</td></tr>
-      <tr><td class="muted">RotNet with the true direction (a test, not a model)</td><td class="num muted">4.5&deg;</td><td class="num muted">4.5&deg;</td><td class="num muted">0&deg;</td></tr>
+      <tr><th>401 validation clips, 16 frames</th><th class="num">LPIPS &darr;</th><th class="num">FD-DINO &darr;</th><th class="num">Motion vs real</th><th class="num">Flicker vs real</th></tr>
+      <tr><td class="muted">Real clip</td><td class="num muted">0</td><td class="num muted">0</td><td class="num muted">1&times;</td><td class="num muted">1&times;</td></tr>
+      <tr><td class="muted">Freeze frame 0</td><td class="num muted">0.234</td><td class="num muted">6.6</td><td class="num muted">0</td><td class="num muted">0</td></tr>
+      <tr><td>Per frame</td><td class="num">0.361</td><td class="num">23.4</td><td class="num">0.61&times;</td><td class="num">1.26&times;</td></tr>
+      <tr><td>All frames</td><td class="num">0.312</td><td class="num">18.8</td><td class="num">0.73&times;</td><td class="num">0.38&times;</td></tr>
+      <tr class="best"><td>All frames + synthetic</td><td class="num">0.307</td><td class="num">17.8</td><td class="num">0.67&times;</td><td class="num">0.34&times;</td></tr>
     </table></div>
-    <p class="small muted">A direction 90&deg; off is a blind guess; beyond 60&deg; off, any move lands further from the truth than
-      freezing. "How far" and "which way" for FrameNet are recovered from three angles with the spherical law of cosines.</p>
-    <p>Distance is easy and carries over to new clips. Direction is the whole problem: about 82&deg; off on new clips for every
-      model, against about 30&deg; on RotNet's training clips. None of the 4,000-step predictors beats freezing on any of the 16
-      new clips (LPIPS). Keeping RotNet's own distance but swapping in the true direction beats freezing on 14 of 16, at LPIPS
-      0.22, about the level of the encoder's own redraw.</p>
-    <div class="grid2">
-      <figure>
-        <video controls preload="metadata" muted playsinline loop src="04_video_generation/pages/anim/TwoHeads.mp4"></video>
-        <figcaption>Same guess, two ways to grade it. FrameNet gets one score for one arrow; RotNet outputs a distance (orange ring)
-          and a direction (purple arrow), graded separately, so each half can be checked and swapped on its own.</figcaption>
-      </figure>
-      <figure>
-        <video controls preload="metadata" muted playsinline loop src="04_video_generation/pages/anim/DirectionGap.mp4"></video>
-        <figcaption>Right distance, wrong direction: a guess more than 60&deg; off ends up further away than not moving at all.
-          Idealised; the real RotNet also overshoots the distance on new clips (17.6&deg; vs 13.6&deg;).</figcaption>
-      </figure>
-    </div>
-    <div class="grid2">
-      <figure>
-        <video controls preload="metadata" muted playsinline loop src="04_video_generation/pages/media/cmp_test_clip00_dog_beach.mp4"></video>
-        <figcaption>New test clip "Dog on beach", every model from frame 0 only. Tiles: true video &middot; freeze first frame &middot;
-          FrameNet &middot; FrameNet + image loss &middot; per-token MLP &middot; RotNet &middot; RotNet + frame-2 hint &middot; RotNet's distance with
-          the true direction (a cheat that shows what a correct direction would buy).</figcaption>
-      </figure>
-      <figure>
-        <video controls preload="metadata" muted playsinline loop src="04_video_generation/pages/media/cmp_test_clip01_man_jogging.mp4"></video>
-        <figcaption>New test clip "Man jogging", same tiles. Compare the last tile with the RotNet tile: the distance is the same,
-          only the direction differs.</figcaption>
-      </figure>
-    </div>
-  </div><div class="sub">
-    <h3 id="p4-scale">Bigger or longer training does not help</h3>
-    <p>To test whether the 10M model was simply too small, FrameNet was grown to 106M parameters (11 blocks of width 768) and
-      trained for 25k steps. It memorises the training clips (training-clip error falls from 6.0&deg; to 1.7&deg;), but its new-clip
-      error does not move (21.3&deg; to 21.9&deg;). Its best new-clip error, 17.1&deg; at step 1000, is still worse than freezing at
-      13.6&deg;. Training RotNet for 200k steps instead of 4,000 also leaves its direction about 84&deg; off on new clips. With 24
-      training clips, the models learn those clips, not motion; a frame-2 hint does not help either.</p>
-    <figure>
-      <video controls preload="metadata" muted playsinline loop src="04_video_generation/pages/anim106/Curve106.mp4"></video>
-      <figcaption>Real training log of the 106M FrameNet: new-clip error is lowest at step 1000 and then rises to 21.9&deg;, while
-        training-clip error keeps falling to 1.7&deg;.</figcaption>
-    </figure>
-  </div><div class="sub">
-    <h3 id="p4-animals">Real animal videos: FrameFlow-PF on Animal Kingdom</h3>
-    <p>The next step moves to real video and to a generative model. <strong>FrameFlow-PF</strong> (132.4M parameters) generates frame
-      <i>k</i> (1 to 32, 8&nbsp;fps, 4&nbsp;s) from frame 0's SE2 latent by <em>flow matching</em>: it starts from noise in the plane tangent
-      to the sphere at frame 0 and learns to turn it into that frame, then maps the result back onto the sphere. Each frame is
-      generated on its own from (frame 0, <i>k</i>), with no frame seeing another. The SE2 decoder is fine-tuned jointly (at
-      learning rate 1e-5) through pixel L1 and LPIPS losses. Data: Animal Kingdom, 3,502 training videos (490,049 valid
-      starts) encoded by the frozen SE2 encoder, 151 validation windows. Training: 200,000 steps on one GPU (85.8 hours),
-      sampled with 30 Heun steps and classifier-free guidance 1.5.</p>
-    <div class="tablewrap"><table>
-      <tr><th>151 validation windows, one sample each</th><th class="num">LPIPS &darr;</th><th class="num">FD-DINO &darr;</th><th class="num">Latent error &darr;</th><th class="num">Direction off &darr;</th><th class="num">Motion vs real</th></tr>
-      <tr><td>Freeze the first frame</td><td class="num">0.3447</td><td class="num">41.70</td><td class="num"></td><td class="num"></td><td class="num"></td></tr>
-      <tr><td>FrameFlow-PF, step 5,000</td><td class="num">0.4088</td><td class="num">39.18</td><td class="num">18.41&deg;</td><td class="num">82.6&deg;</td><td class="num">0.69&times;</td></tr>
-      <tr><td>FrameFlow-PF, step 60,000</td><td class="num">0.4091</td><td class="num">29.46</td><td class="num">18.26&deg;</td><td class="num">76.0&deg;</td><td class="num">0.94&times;</td></tr>
-      <tr class="best"><td>FrameFlow-PF, step 180,000 (selected)</td><td class="num">0.3943</td><td class="num">27.78</td><td class="num">17.82&deg;</td><td class="num">74.2&deg;</td><td class="num">0.92&times;</td></tr>
-      <tr><td>FrameFlow-PF, step 200,000</td><td class="num">0.3954</td><td class="num">27.58</td><td class="num">17.88&deg;</td><td class="num">73.9&deg;</td><td class="num">0.94&times;</td></tr>
-      <tr><td class="muted">Real clip, encoded and decoded by SE2</td><td class="num muted">0.2247</td><td class="num muted"></td><td class="num muted"></td><td class="num muted"></td><td class="num muted"></td></tr>
-    </table></div>
-    <p class="small muted">Freeze and decoded-real values are those of the step-180,000 evaluation. LPIPS compares each generated
-      frame with the real frame, so it punishes plausible motion that drifts from the real clip; FD-DINO compares the distribution
-      of DINO features and ignores alignment. The selected checkpoint has the lowest LPIPS among evaluations whose motion is at
-      least 0.5&times; real.</p>
-    <p>The samples move about as much as real video and look like animals in motion (FD-DINO well below freezing), but they only
-      roughly follow the real clip: direction is about 74&deg; off, where 90&deg; is a guess, and LPIPS stays above freezing on average.
-      On 10 fixed test clips only 2 beat freezing, the same as on 10 fixed training clips, so the gain from 60k to 180k steps
-      is not memorisation. The last 20k steps are flat under a constant learning rate. The design document also specifies
-      three variants (FrameNet-PF regression, autoregressive FrameNet-AR and FrameFlow-AR); it reports results only for the
-      FrameFlow-PF run above.</p>
-    <div class="callout">
-      <p><b>Limits.</b> The FrameNet / RotNet results use 24 + 16 generated (not real) clips, one seed each. The Animal Kingdom
-        run is evaluated on the validation split and 10 fixed test clips; a full test-set evaluation with FVD is still to do.
-        No media of the Animal Kingdom samples are included in the repository.</p>
-    </div>
-  </div><div class="sub">
-    <h3 id="p4-halfsphere">Groundwork: half-image completion on the sphere</h3>
-    <p>The shared SE2 tooling of this study (<code>halfsphere/</code>: backbone wrapper, sphere geometry, metrics, run records) comes
-      from a first, training-free experiment: given the left half of a Flowers-102 image, find latents whose decodings match it,
-      using the frozen <code>sphere2-base-flowers-256px</code>. Three solvers were compared: <strong>Repaint</strong> (partly noise the latent,
-      let the decoder repaint, restore the visible half, repeat), <strong>Ridge Map</strong> (linearise the decoder and map which latent
-      directions leave the visible half unchanged) and <strong>Steer</strong> (gradient descent on the sphere).</p>
-    <ul class="tight">
-      <li>The set of latents that fit the visible half is enormous: at the true latent, roughly 97,600 of 98,303 directions leave the
-        observed half unchanged to first order. Distance to the true image therefore barely separates methods (LPIPS 0.61 to 0.68 for every method).</li>
-      <li>Repaint gives realistic completions (KID ten times below a mirror fill) but never settles and leaves a seam; Steer fits the
-        visible half better than the true latent does (25.8 vs 21.3 dB), and 10 Ridge Map refinement steps lift Repaint's
-        visible-half PSNR from 20.2 to 26.4 dB.</li>
-    </ul>
-    <p class="small muted">Details: <a href="https://github.com/kaousheik-26/cmsc673-sphere-encoder/blob/main/04_video_generation/docs/RESULTS.md">docs/RESULTS.md</a>; what was checked against the
-      SE2 code: <a href="https://github.com/kaousheik-26/cmsc673-sphere-encoder/blob/main/04_video_generation/docs/reconciliation.md">docs/reconciliation.md</a>.</p>
+    <p class="small muted">Animal Kingdom, 4&nbsp;s at 8&nbsp;fps. Direction of motion is 72&deg; to 77&deg; off for every model, where 90&deg; is a guess.</p>
   </div>
+  <div class="sub">
+    <h3 id="p4-samples">Samples and paths on the sphere</h3>
+    <p>Hand-picked clips, generated from the first frame only. Press play or drag the slider, and drag a sphere to turn it.</p>
+    <style>
+      .i2v-card{border:1px solid var(--border);border-radius:8px;padding:16px;margin:1.2rem 0}
+      .i2v-card h4{margin:0 0 .7rem}
+      .i2v-scroll{overflow-x:auto}
+      .i2v-strip{min-width:620px}
+      .i2v-labels{display:grid;grid-template-columns:repeat(5,1fr);font-size:13px;font-weight:600;line-height:1.3;padding-bottom:4px;color:var(--text)}
+      .i2v-labels span{padding-left:2px}
+      .i2v-strip video{display:block;width:100%;height:auto;aspect-ratio:1280/236;border-radius:6px;background:#000}
+      .i2v-pf{color:#7a52c7}.i2v-all{color:#2a78d6}.i2v-syn{color:#c2611b}
+      [data-theme="dark"] .i2v-pf{color:#a98bea}[data-theme="dark"] .i2v-all{color:#62a4ee}[data-theme="dark"] .i2v-syn{color:#f0a35e}
+      .i2v-ctl{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:10px;align-items:center;margin:10px 0 4px}
+      .i2v-ctl button{cursor:pointer;background:none;min-width:70px;font-family:inherit}
+      #i2v-gplay{cursor:pointer;background:none;font-family:inherit}
+      .i2v-ctl input{width:100%;accent-color:var(--accent)}
+      .i2v-time{font:13px var(--mono);color:var(--text2);font-variant-numeric:tabular-nums;min-width:52px;text-align:right}
+      .i2v-lower{display:grid;grid-template-columns:repeat(2,minmax(0,300px));gap:18px;margin-top:12px}
+      @media (max-width:520px){.i2v-lower{grid-template-columns:1fr}}
+      .i2v-cap{margin:.2rem 0 0;font-size:16px}
+      .i2v-gallery{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:18px;margin:1rem 0}
+      @media (max-width:760px){.i2v-gallery{grid-template-columns:1fr}}
+      .i2v-g{margin:0}.i2v-g .i2v-labels{font-size:11.5px}
+      .i2v-g video{display:block;width:100%;height:auto;aspect-ratio:1280/236;border-radius:6px;background:#000;border:0;cursor:pointer}
+      .i2v-g figcaption{font-size:13.5px;font-variant-numeric:tabular-nums}
+      .i2v-score{margin:.1rem 0 0;font-size:14px;color:var(--text2);font-variant-numeric:tabular-nums}
+      .i2v-lower figure{margin:0}
+      .i2v-globe{display:block;width:100%;aspect-ratio:1/1;border:1px solid var(--border);border-radius:6px;background:var(--soft);touch-action:none;cursor:grab}
+      .i2v-globe:active{cursor:grabbing}
+      .i2v-globe:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+      .i2v-traced{color:var(--text3)}
+    </style>
+    <div class="i2v-card" data-id="XDGGWJVR">
+      <h4>A rail lowering its head <span class="small muted">train clip</span></h4>
+      <div class="i2v-scroll"><div class="i2v-strip">
+        <div class="i2v-labels"><span>Real</span><span>Encode and decode</span><span class="i2v-pf">Per frame</span><span class="i2v-all">All frames</span><span class="i2v-syn">All frames + synthetic</span></div>
+        <video muted playsinline loop preload="metadata" src="04_video_generation/pages/i2v/XDGGWJVR.mp4"></video>
+      </div></div>
+      <div class="i2v-ctl"><button type="button" class="btn">Play</button><input type="range" min="0" max="32" value="0" aria-label="Frame of A rail lowering its head"><span class="i2v-time">0.00 s</span></div>
+      <p class="i2v-cap">Per frame, the head points a different way in almost every frame. All frames keeps one steady motion.</p>
+      <p class="i2v-score">LPIPS &darr; &nbsp; freeze 0.441 &middot; <span class="i2v-pf">per frame 0.426</span> &middot; <span class="i2v-all">all frames <b>0.387</b></span> &middot; <span class="i2v-syn">+ synthetic 0.418</span></p>
+      <div class="i2v-lower">
+        <figure><canvas class="i2v-globe" data-id="XDGGWJVR" data-set="encoder" tabindex="0" aria-label="3D sphere with the real and per-frame paths. Drag to rotate."></canvas>
+            <figcaption><b class="i2v-pf">Per frame</b> against the real clip, in encoder latents.</figcaption></figure><figure><canvas class="i2v-globe" data-id="XDGGWJVR" data-set="searched" tabindex="0" aria-label="3D sphere with the real and all-frames paths. Drag to rotate."></canvas>
+            <figcaption><b class="i2v-all">All frames</b> against the real clip, in searched latents. <span class="i2v-traced">Traced from a plot.</span></figcaption></figure>
+      </div>
+    </div>
+    <div class="i2v-card" data-id="SXZDJVKA">
+      <h4>A quail turning <span class="small muted">train clip</span></h4>
+      <div class="i2v-scroll"><div class="i2v-strip">
+        <div class="i2v-labels"><span>Real</span><span>Encode and decode</span><span class="i2v-pf">Per frame</span><span class="i2v-all">All frames</span><span class="i2v-syn">All frames + synthetic</span></div>
+        <video muted playsinline loop preload="metadata" src="04_video_generation/pages/i2v/SXZDJVKA.mp4"></video>
+      </div></div>
+      <div class="i2v-ctl"><button type="button" class="btn">Play</button><input type="range" min="0" max="32" value="0" aria-label="Frame of A quail turning"><span class="i2v-time">0.00 s</span></div>
+      <p class="i2v-cap">The real quail turns, then holds still. Per frame keeps redrawing it.</p>
+      <p class="i2v-score">LPIPS &darr; &nbsp; freeze 0.604 &middot; <span class="i2v-pf">per frame <b>0.547</b></span> &middot; <span class="i2v-all">all frames 0.586</span> &middot; <span class="i2v-syn">+ synthetic 0.582</span></p>
+      <div class="i2v-lower">
+        <figure><canvas class="i2v-globe" data-id="SXZDJVKA" data-set="encoder" tabindex="0" aria-label="3D sphere with the real and per-frame paths. Drag to rotate."></canvas>
+            <figcaption><b class="i2v-pf">Per frame</b> against the real clip, in encoder latents.</figcaption></figure><figure><canvas class="i2v-globe" data-id="SXZDJVKA" data-set="searched" tabindex="0" aria-label="3D sphere with the real and all-frames paths. Drag to rotate."></canvas>
+            <figcaption><b class="i2v-all">All frames</b> against the real clip, in searched latents. <span class="i2v-traced">Traced from a plot.</span></figcaption></figure>
+      </div>
+    </div>
+    <h4>More clips</h4>
+    <p class="small muted"><button type="button" class="btn" id="i2v-gplay">Play all</button> &nbsp;or click a clip to play it.</p>
+    <div class="i2v-gallery">
+      <figure class="i2v-g">
+        <div class="i2v-labels"><span>Real</span><span>Encode, decode</span><span class="i2v-pf">Per frame</span><span class="i2v-all">All frames</span><span class="i2v-syn">+ synthetic</span></div>
+        <video muted playsinline loop preload="metadata" src="04_video_generation/pages/i2v/YRKXRWPM.mp4" aria-label="A wasp on a leaf: real, encode and decode, per frame, all frames, all frames + synthetic"></video>
+        <figcaption><b>A wasp on a leaf</b> <span class="muted">train clip</span><br>LPIPS &darr; &nbsp; freeze 0.328 &middot; per frame 0.247 &middot; all frames 0.281 &middot; + synthetic 0.280</figcaption>
+      </figure>
+      <figure class="i2v-g">
+        <div class="i2v-labels"><span>Real</span><span>Encode, decode</span><span class="i2v-pf">Per frame</span><span class="i2v-all">All frames</span><span class="i2v-syn">+ synthetic</span></div>
+        <video muted playsinline loop preload="metadata" src="04_video_generation/pages/i2v/GVVDDUPH.mp4" aria-label="A pike gliding over the riverbed: real, encode and decode, per frame, all frames, all frames + synthetic"></video>
+        <figcaption><b>A pike gliding over the riverbed</b> <span class="muted">train clip</span><br>LPIPS &darr; &nbsp; freeze 0.390 &middot; per frame 0.274 &middot; all frames 0.371 &middot; + synthetic 0.371</figcaption>
+      </figure>
+      <figure class="i2v-g">
+        <div class="i2v-labels"><span>Real</span><span>Encode, decode</span><span class="i2v-pf">Per frame</span><span class="i2v-all">All frames</span><span class="i2v-syn">+ synthetic</span></div>
+        <video muted playsinline loop preload="metadata" src="04_video_generation/pages/i2v/QLROGVCR.mp4" aria-label="A tortoise at the water: real, encode and decode, per frame, all frames, all frames + synthetic"></video>
+        <figcaption><b>A tortoise at the water</b> <span class="muted">test clip</span><br>LPIPS &darr; &nbsp; freeze 0.566 &middot; per frame 0.525 &middot; all frames 0.521 &middot; + synthetic 0.538</figcaption>
+      </figure>
+      <figure class="i2v-g">
+        <div class="i2v-labels"><span>Real</span><span>Encode, decode</span><span class="i2v-pf">Per frame</span><span class="i2v-all">All frames</span><span class="i2v-syn">+ synthetic</span></div>
+        <video muted playsinline loop preload="metadata" src="04_video_generation/pages/i2v/KGJYEPTK.mp4" aria-label="A songbird on a branch: real, encode and decode, per frame, all frames, all frames + synthetic"></video>
+        <figcaption><b>A songbird on a branch</b> <span class="muted">test clip</span><br>LPIPS &darr; &nbsp; freeze 0.104 &middot; per frame 0.213 &middot; all frames 0.154 &middot; + synthetic 0.149</figcaption>
+      </figure>
+    </div>
+    <p class="small muted">Spheres: the star is the first frame and the rings are 10&deg;, 20&deg; and 30&deg; from it. Each model is drawn against the
+      real clip in its own latents. The all-frames paths are traced from plot images. Four clips are training clips and two are test clips.</p>
+  </div>
+  <div class="sub">
+    <h3 id="p4-numbers">Reference points and full numbers</h3>
+    <div class="tablewrap"><table>
+      <tr><th>151 validation windows, 32 frames</th><th class="num">LPIPS &darr;</th><th class="num">FD-DINO &darr;</th><th class="num">Motion vs real</th><th class="num">Flicker vs real</th></tr>
+      <tr><td class="muted">Encode and decode</td><td class="num muted">0.260</td><td class="num muted">20.3</td><td class="num muted">0.93&times;</td><td class="num muted">0.92&times;</td></tr>
+      <tr><td>Per frame</td><td class="num">0.394</td><td class="num">27.8</td><td class="num">0.92&times;</td><td class="num">2.31&times;</td></tr>
+      <tr><td>All frames</td><td class="num">0.357</td><td class="num">30.4</td><td class="num">0.87&times;</td><td class="num">0.40&times;</td></tr>
+      <tr><td>All frames + synthetic</td><td class="num">0.354</td><td class="num">30.5</td><td class="num">0.79&times;</td><td class="num">0.36&times;</td></tr>
+    </table></div>
+    <details class="howto"><summary>All models on the 401 validation clips</summary>
+    <div class="tablewrap"><table>
+      <tr><th>401 validation clips</th><th class="num">LPIPS</th><th class="num">Best of 4 (64)</th><th class="num">Best of 4 (401)</th><th class="num">FD-DINO</th><th class="num">Motion</th><th class="num">Flicker</th><th class="num">I2V-Subject</th><th class="num">Subject cons.</th></tr>
+      <tr><td class="muted">Freeze frame 0</td><td class="num muted">0.234</td><td class="num muted">0.247</td><td class="num muted">0.234</td><td class="num muted">6.6</td><td class="num muted">0</td><td class="num muted">0</td><td class="num muted">1.000</td><td class="num muted">1.000</td></tr>
+      <tr><td class="muted">Wan2.2-TI2V-5B (pixel space)</td><td class="num muted">0.467</td><td class="num muted">0.377</td><td class="num muted"></td><td class="num muted">9.6</td><td class="num muted">1.93</td><td class="num muted">1.95</td><td class="num muted">0.814</td><td class="num muted">0.892</td></tr>
+      <tr><td>All frames, 100K</td><td class="num">0.312</td><td class="num">0.311</td><td class="num">0.300</td><td class="num">18.8</td><td class="num">0.73</td><td class="num">0.38</td><td class="num">0.766</td><td class="num">0.905</td></tr>
+      <tr><td>All frames + synthetic, 100K</td><td class="num">0.307</td><td class="num">0.301</td><td class="num">0.291</td><td class="num">17.8</td><td class="num">0.67</td><td class="num">0.34</td><td class="num">0.790</td><td class="num">0.920</td></tr>
+      <tr><td>All frames, 10K (lowest validation LPIPS)</td><td class="num">0.291</td><td class="num">0.291</td><td class="num">0.282</td><td class="num">19.4</td><td class="num">0.38</td><td class="num">0.17</td><td class="num">0.806</td><td class="num">0.945</td></tr>
+      <tr><td>All frames, no angle shift, 27K</td><td class="num">0.300</td><td class="num">0.299</td><td class="num">0.287</td><td class="num">18.7</td><td class="num">0.56</td><td class="num">0.29</td><td class="num">0.788</td><td class="num">0.926</td></tr>
+      <tr><td>All frames + low-noise pixel and motion fine-tune</td><td class="num">0.307</td><td class="num">0.305</td><td class="num">0.292</td><td class="num">18.8</td><td class="num">0.64</td><td class="num">0.48</td><td class="num">0.782</td><td class="num">0.910</td></tr>
+      <tr><td>Earlier: four-frame chunks</td><td class="num">0.359</td><td class="num">0.349</td><td class="num">0.344</td><td class="num">24.1</td><td class="num">0.63</td><td class="num">0.29</td><td class="num">0.762</td><td class="num">0.925</td></tr>
+      <tr><td>Per frame</td><td class="num">0.361</td><td class="num">0.363</td><td class="num">0.356</td><td class="num">23.4</td><td class="num">0.61</td><td class="num">1.26</td><td class="num">0.773</td><td class="num">0.901</td></tr>
+      <tr><td>Earlier: per-frame regression</td><td class="num">0.309</td><td class="num">0.316</td><td class="num">0.309</td><td class="num">35.3</td><td class="num">0.41</td><td class="num">0.13</td><td class="num">0.694</td><td class="num">0.923</td></tr>
+    </table></div>
+    <p class="small muted">Best of 4: four samples per clip, on a 64-clip subset and on all clips. Motion and flicker are relative to the real clips.</p>
+    </details>
+  </div>
+    <script>
+    (function () {
+      var MEDIA = "04_video_generation/pages/i2v/", D = Math.PI / 180;
+      // a point given as degrees [x, y] around frame 0 becomes a point on the unit sphere with frame 0 at the pole
+      function to3(p) { var r = Math.hypot(p[0], p[1]); if (r < 1e-9) return [0, 0, 1]; var a = r * D, s = Math.sin(a) / r; return [p[0] * s, p[1] * s, Math.cos(a)]; }
+      function mul(A, B) { var C = []; for (var i = 0; i < 3; i++) for (var j = 0; j < 3; j++) C.push(A[i*3]*B[j] + A[i*3+1]*B[3+j] + A[i*3+2]*B[6+j]); return C; }
+      function rx(t) { var c = Math.cos(t), s = Math.sin(t); return [1,0,0, 0,c,-s, 0,s,c]; }
+      function ry(t) { var c = Math.cos(t), s = Math.sin(t); return [c,0,s, 0,1,0, -s,0,c]; }
+      function ap(R, p) { return [R[0]*p[0]+R[1]*p[1]+R[2]*p[2], R[3]*p[0]+R[4]*p[1]+R[5]*p[2], R[6]*p[0]+R[7]*p[1]+R[8]*p[2]]; }
+      function ring(c, n) { var o = []; for (var i = 0; i <= n; i++) { var z = i / n * 2 * Math.PI, s = Math.sin(c * D); o.push([s * Math.cos(z), s * Math.sin(z), Math.cos(c * D)]); } return o; }
+      function meridian(az) { var o = []; for (var i = 0; i <= 60; i++) { var c = i * 3 * D; o.push([Math.sin(c) * Math.cos(az * D), Math.sin(c) * Math.sin(az * D), Math.cos(c)]); } return o; }
+      var RINGS = [10, 20, 30].map(function (c) { return ring(c, 90); }), GRID = [60, 90, 120].map(function (c) { return ring(c, 90); });
+      for (var az = 0; az < 360; az += 30) GRID.push(meridian(az));
+      var R0 = rx(-0.4), globes = [];
+      function css(n) { return getComputedStyle(document.documentElement).getPropertyValue(n).trim(); }
+      function Globe(cv, real, model, color) {
+        var g = {cv: cv, T: real.map(to3), G: model.map(to3), color: color, R: R0.slice(), f: 0, dirty: true};
+        var far = Math.max.apply(null, real.concat(model).map(function (p) { return Math.hypot(p[0], p[1]); }));
+        g.zoom = Math.min(7, 1.25 / Math.sin(Math.max(8, far * 1.1) * D));      // the paths fill most of the panel
+        var last = null;
+        cv.addEventListener("pointerdown", function (e) { cv.setPointerCapture(e.pointerId); last = [e.clientX, e.clientY]; });
+        cv.addEventListener("pointermove", function (e) { if (!last) return; var k = 2.4 / (cv.clientWidth * g.zoom); g.R = mul(mul(ry((e.clientX - last[0]) * k), rx((e.clientY - last[1]) * k)), g.R); last = [e.clientX, e.clientY]; g.dirty = true; });
+        function up() { last = null; } cv.addEventListener("pointerup", up); cv.addEventListener("pointercancel", up);
+        cv.addEventListener("dblclick", function () { g.R = R0.slice(); g.dirty = true; });
+        cv.addEventListener("keydown", function (e) { var s = 0.08, m = {ArrowLeft: ry(-s), ArrowRight: ry(s), ArrowUp: rx(-s), ArrowDown: rx(s)}[e.key]; if (m) { g.R = mul(m, g.R); g.dirty = true; e.preventDefault(); } });
+        g.draw = function () {
+          var w = cv.clientWidth; if (!w) return; var dpr = window.devicePixelRatio || 1, W = Math.round(w * dpr);
+          if (cv.width !== W) { cv.width = W; cv.height = W; }
+          var ctx = cv.getContext("2d"); ctx.setTransform(dpr, 0, 0, dpr, 0, 0); ctx.clearRect(0, 0, w, w);
+          var s = w / 2 * g.zoom, x0 = 1, x1 = -1, y0 = 1, y1 = -1;
+          g.T.concat(g.G).forEach(function (p) { var q = ap(g.R, p); x0 = Math.min(x0, q[0]); x1 = Math.max(x1, q[0]); y0 = Math.min(y0, q[1]); y1 = Math.max(y1, q[1]); });
+          var cx = w / 2 - (x0 + x1) / 2 * s, cy = w / 2 + (y0 + y1) / 2 * s;   // keep the paths centred as the sphere turns
+          function pr(p) { var q = ap(g.R, p); return [cx + q[0] * s, cy - q[1] * s, q[2]]; }
+          function line(pts, col, lw, alpha, dash) {
+            ctx.strokeStyle = col; ctx.lineWidth = lw; ctx.lineCap = "round"; ctx.lineJoin = "round"; ctx.setLineDash(dash || []);
+            var prev = null;
+            for (var i = 0; i < pts.length; i++) { var q = pr(pts[i]); if (prev) { ctx.globalAlpha = (prev[2] + q[2]) / 2 >= 0 ? alpha : alpha * 0.2; ctx.beginPath(); ctx.moveTo(prev[0], prev[1]); ctx.lineTo(q[0], q[1]); ctx.stroke(); } prev = q; }
+            ctx.globalAlpha = 1; ctx.setLineDash([]);
+          }
+          function dot(p, r, col) { var q = pr(p); ctx.fillStyle = col; ctx.strokeStyle = css("--bg"); ctx.lineWidth = 1.5; ctx.beginPath(); ctx.arc(q[0], q[1], r, 0, 2 * Math.PI); ctx.fill(); ctx.stroke(); }
+          var ink = css("--text"), faint = css("--border"), mute = css("--text3");
+          ctx.fillStyle = css("--bg"); ctx.beginPath(); ctx.arc(cx, cy, s, 0, 2 * Math.PI); ctx.fill();
+          GRID.forEach(function (l) { line(l, faint, 1, 1); });
+          RINGS.forEach(function (l) { line(l, mute, 1, 0.9, [3, 3]); });
+          ctx.font = "11px ui-monospace, Menlo, monospace"; ctx.fillStyle = mute;
+          [10, 20, 30].forEach(function (c) { var q = pr([Math.sin(c * D) * 0.7071, Math.sin(c * D) * 0.7071, Math.cos(c * D)]); if (q[2] > 0) ctx.fillText(c + "\u00b0", q[0] + 3, q[1] - 3); });
+          var f = Math.min(g.f, g.T.length - 1);
+          line(g.T, ink, 1.5, 0.25); line(g.G, g.color, 1.5, 0.3);
+          line(g.T.slice(0, f + 1), ink, 3.2, 1); line(g.G.slice(0, f + 1), g.color, 2.6, 1);
+          if (f > 0) line([g.T[f], g.G[f]], "#b8432f", 1.3, 1, [4, 3]);
+          dot(g.T[f], 5, ink); dot(g.G[f], 5, g.color);
+          var q0 = pr([0, 0, 1]); ctx.fillStyle = ink; ctx.beginPath();
+          for (var i = 0; i < 10; i++) { var a = -Math.PI / 2 + i * Math.PI / 5, r = i % 2 ? 3.2 : 7.5; ctx[i ? "lineTo" : "moveTo"](q0[0] + r * Math.cos(a), q0[1] + r * Math.sin(a)); }
+          ctx.closePath(); ctx.fill();
+        };
+        return g;
+      }
+      function start(data) {
+        var byId = {}; data.clips.forEach(function (c) { byId[c.id] = c; });
+        document.querySelectorAll(".i2v-card").forEach(function (card) {
+          var c = byId[card.dataset.id], v = card.querySelector("video"), seek = card.querySelector("input"), btn = card.querySelector("button"), time = card.querySelector(".i2v-time"), mine = [];
+          card.querySelectorAll(".i2v-globe").forEach(function (cv) {
+            var set = c[cv.dataset.set], pf = cv.dataset.set === "encoder";
+            var g = Globe(cv, set.real, pf ? set.per_frame : set.all_frames, pf ? "#7a52c7" : "#2a78d6"); mine.push(g); globes.push(g);
+          });
+          function show(f) { seek.value = f; time.textContent = (f / 8).toFixed(2) + " s"; mine.forEach(function (g) { if (g.f !== f) { g.f = f; g.dirty = true; } }); }
+          function frameNow() { return Math.max(0, Math.min(32, Math.floor(v.currentTime * 8 + 0.01))); }
+          var live = false;   // until the viewer plays or seeks, the spheres show the whole paths
+          v.addEventListener("timeupdate", function () { if (live) show(frameNow()); });
+          v.addEventListener("seeked", function () { seek.value = frameNow(); time.textContent = (frameNow() / 8).toFixed(2) + " s"; });
+          v.addEventListener("play", function () { live = true; btn.textContent = "Pause"; }); v.addEventListener("pause", function () { btn.textContent = "Play"; });
+          btn.addEventListener("click", function () { if (v.paused) { var p = v.play(); if (p && p.catch) p.catch(function () {}); } else v.pause(); });
+          seek.addEventListener("input", function () { live = true; v.pause(); v.currentTime = Math.min(+seek.value / 8 + 0.01, (v.duration || 4) - 0.01); show(+seek.value); });
+          card.i2vTick = function () { if (live && !v.paused) show(frameNow()); };
+          v.addEventListener("loadedmetadata", function () { if (v.paused && v.currentTime === 0) v.currentTime = 2.01; });   // at rest: the frame at 2 s
+          if (v.readyState >= 1 && v.currentTime === 0) v.currentTime = 2.01;
+          mine.forEach(function (g) { g.f = 32; g.dirty = true; });
+        });
+        (function tick() { document.querySelectorAll(".i2v-card").forEach(function (c) { if (c.i2vTick) c.i2vTick(); }); globes.forEach(function (g) { if (g.dirty) { g.dirty = false; g.draw(); } }); requestAnimationFrame(tick); })();
+        if (window.ResizeObserver) { var ro = new ResizeObserver(function () { globes.forEach(function (g) { g.dirty = true; }); }); globes.forEach(function (g) { ro.observe(g.cv); }); }
+        new MutationObserver(function () { globes.forEach(function (g) { g.dirty = true; }); }).observe(document.documentElement, {attributes: true, attributeFilter: ["data-theme"]});
+      }
+      var gv = Array.prototype.slice.call(document.querySelectorAll(".i2v-g video")), gbtn = document.getElementById("i2v-gplay");
+      function playV(v) { var p = v.play(); if (p && p.catch) p.catch(function () {}); }
+      function label() { if (gbtn) gbtn.textContent = gv.some(function (v) { return !v.paused; }) ? "Pause all" : "Play all"; }
+      gv.forEach(function (v) {
+        v.addEventListener("loadedmetadata", function () { if (v.paused && v.currentTime === 0) v.currentTime = 2.01; });   // at rest: the frame at 2 s
+        v.addEventListener("click", function () { if (v.paused) playV(v); else v.pause(); });
+        v.addEventListener("play", label); v.addEventListener("pause", label);
+      });
+      if (gbtn) gbtn.addEventListener("click", function () { var any = gv.some(function (v) { return !v.paused; }); gv.forEach(function (v) { if (any) v.pause(); else playV(v); }); });
+      fetch(MEDIA + "paths.json").then(function (r) { return r.json(); }).then(start).catch(function () {
+        document.querySelectorAll(".i2v-globe").forEach(function (cv) { cv.insertAdjacentHTML("afterend", '<p class="small muted">Could not load ' + MEDIA + 'paths.json, so the sphere is empty.</p>'); });
+      });
+    })();
+    </script>
   <details class="howto"><summary>How to run and detailed documentation</summary>
     <h4>How to run</h4>
     <p>Setup: install the root requirements and put the SE2 checkpoints under <code>workspace/experiments/&lt;job&gt;/</code> as the
@@ -977,6 +1057,23 @@ python scripts/ev_metrics.py --out runs/ev_metrics</code></pre>
     links.forEach(function (a, i) { a.classList.toggle("active", i === k); });
   }
   window.addEventListener("scroll", spy, { passive: true }); spy();
+})();
+</script>
+<script>
+// in-page links: images and videos above the target can load while the page scrolls and push the target down;
+// keep the target in view until the layout settles (or the reader scrolls themselves)
+(function () {
+  function pin(t) {
+    var first = true, ro = new ResizeObserver(function () { if (first) { first = false; return; } t.scrollIntoView({ behavior: "instant", block: "start" }); });
+    function stop() { ro.disconnect(); ["wheel", "touchstart", "keydown"].forEach(function (e) { removeEventListener(e, stop); }); }
+    ro.observe(document.body); setTimeout(stop, 3000);
+    ["wheel", "touchstart", "keydown"].forEach(function (e) { addEventListener(e, stop, { passive: true }); });
+  }
+  document.addEventListener("click", function (e) {
+    var a = e.target.closest && e.target.closest('a[href^="#"]'); if (!a) return;
+    var t = document.getElementById(decodeURIComponent(a.getAttribute("href").slice(1))); if (t) pin(t);
+  });
+  if (location.hash) { var t = document.getElementById(decodeURIComponent(location.hash.slice(1))); if (t) pin(t); }
 })();
 </script>
 </body>
